@@ -69,3 +69,81 @@ test("ThreeWayMerge - conflicting edit on the same line", () => {
   assertEquals(result.text, undefined);
   assertEquals(result.conflicts?.length, 1);
 });
+
+function assertSymmetricConflict(base: string, local: string, remote: string, expectedBase: string[]): void {
+  for (const [lhs, rhs] of [[local, remote], [remote, local]] as const) {
+    const result = threeWayMerge(base, lhs, rhs);
+    assertEquals(result.success, false);
+    assertEquals(result.text, undefined);
+    assertEquals(result.conflicts?.length, 1);
+    assertEquals(result.conflicts?.[0]?.base, expectedBase);
+  }
+}
+
+test("ThreeWayMerge - detects conflict for different-start overlapping edits (issue #1)", () => {
+  assertSymmetricConflict("a\nb\nc\nd", "a\nL\nd", "a\nb\nR\nd", ["b", "c"]);
+});
+
+test("ThreeWayMerge - detects conflict for partially overlapping multi-line edits", () => {
+  assertSymmetricConflict("a\nb\nc\nd\ne", "a\nL\nd\ne", "a\nb\nR\ne", ["b", "c", "d"]);
+});
+
+test("ThreeWayMerge - detects conflict when one edit contains the other", () => {
+  assertSymmetricConflict("a\nb\nc\nd\ne", "a\nL\ne", "a\nb\nR\nd\ne", ["b", "c", "d"]);
+});
+
+test("ThreeWayMerge - detects conflict when deletion overlaps modification or insertion", () => {
+  // Deletion overlaps modification of the second deleted line
+  assertSymmetricConflict("a\nb\nc\nd", "a\nd", "a\nb\nR\nd", ["b", "c"]);
+  // Deletion overlaps modification of the first deleted line
+  assertSymmetricConflict("a\nb\nc\nd", "a\nd", "a\nR\nc\nd", ["b", "c"]);
+  // Deletion spans across a pure insertion inside the deleted range
+  assertSymmetricConflict("a\nb\nc\nd", "a\nd", "a\nb\nR\nc\nd", ["b", "c"]);
+});
+
+test("ThreeWayMerge - detects conflict for different pure insertions at the same position", () => {
+  assertSymmetricConflict("a\nb", "a\nL\nb", "a\nR\nb", []);
+});
+
+test("ThreeWayMerge - applies identical edit once alongside another non-overlapping edit", () => {
+  const baseEdit = "a\nb\nc\nd";
+  const localEdit = "A\nb\nX\nd";
+  const remoteEdit = "a\nb\nX\nd";
+  for (const [lhs, rhs] of [[localEdit, remoteEdit], [remoteEdit, localEdit]] as const) {
+    const result = threeWayMerge(baseEdit, lhs, rhs);
+    assertEquals(result.success, true);
+    assertEquals(result.text, "A\nb\nX\nd");
+  }
+
+  const baseInsert = "a\nb\nc";
+  const localInsert = "A\nb\nX\nc";
+  const remoteInsert = "a\nb\nX\nc";
+  for (const [lhs, rhs] of [[localInsert, remoteInsert], [remoteInsert, localInsert]] as const) {
+    const result = threeWayMerge(baseInsert, lhs, rhs);
+    assertEquals(result.success, true);
+    assertEquals(result.text, "A\nb\nX\nc");
+  }
+});
+
+test("ThreeWayMerge - merges adjacent non-overlapping edits symmetrically", () => {
+  // Adjacent replacements
+  for (const [lhs, rhs] of [["a\nL\nc\nd", "a\nb\nR\nd"], ["a\nb\nR\nd", "a\nL\nc\nd"]] as const) {
+    const result = threeWayMerge("a\nb\nc\nd", lhs, rhs);
+    assertEquals(result.success, true);
+    assertEquals(result.text, "a\nL\nR\nd");
+  }
+
+  // Adjacent delete + edit
+  for (const [lhs, rhs] of [["a\nc\nd", "a\nb\nR\nd"], ["a\nb\nR\nd", "a\nc\nd"]] as const) {
+    const result = threeWayMerge("a\nb\nc\nd", lhs, rhs);
+    assertEquals(result.success, true);
+    assertEquals(result.text, "a\nR\nd");
+  }
+
+  // Pure insertion adjacent to edit
+  for (const [lhs, rhs] of [["a\nL\nb\nc", "a\nR\nc"], ["a\nR\nc", "a\nL\nb\nc"]] as const) {
+    const result = threeWayMerge("a\nb\nc", lhs, rhs);
+    assertEquals(result.success, true);
+    assertEquals(result.text, "a\nL\nR\nc");
+  }
+});

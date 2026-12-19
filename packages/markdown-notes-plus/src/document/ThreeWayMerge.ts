@@ -124,64 +124,73 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
   let lIdx = 0;
   let rIdx = 0;
 
-  while (baseCursor < baseLines.length || lIdx < localChunks.length || rIdx < remoteChunks.length) {
+  const applyChunk = (chunk: DiffChunk): void => {
+    while (baseCursor < chunk.baseStart) {
+      mergedLines.push(baseLines[baseCursor++]);
+    }
+    mergedLines.push(...chunk.lines);
+    baseCursor = chunk.baseStart + chunk.baseCount;
+  };
+
+  while (lIdx < localChunks.length || rIdx < remoteChunks.length) {
     const lChunk = localChunks[lIdx];
     const rChunk = remoteChunks[rIdx];
 
-    const lActive = lChunk && lChunk.baseStart <= baseCursor;
-    const rActive = rChunk && rChunk.baseStart <= baseCursor;
-
-    if (!lActive && !rActive) {
-      if (baseCursor < baseLines.length) {
-        mergedLines.push(baseLines[baseCursor]);
-        baseCursor++;
-      }
-      continue;
-    }
-
-    if (lActive && !rActive) {
-      mergedLines.push(...lChunk.lines);
-      baseCursor = Math.max(baseCursor, lChunk.baseStart + lChunk.baseCount);
+    if (lChunk && !rChunk) {
+      applyChunk(lChunk);
       lIdx++;
       continue;
     }
 
-    if (!lActive && rActive) {
-      mergedLines.push(...rChunk.lines);
-      baseCursor = Math.max(baseCursor, rChunk.baseStart + rChunk.baseCount);
+    if (!lChunk && rChunk) {
+      applyChunk(rChunk);
       rIdx++;
       continue;
     }
 
-    if (lActive && rActive) {
-      const lEnd = lChunk.baseStart + lChunk.baseCount;
-      const rEnd = rChunk.baseStart + rChunk.baseCount;
+    const lEnd = lChunk.baseStart + lChunk.baseCount;
+    const rEnd = rChunk.baseStart + rChunk.baseCount;
 
-      if (arraysEqual(lChunk.lines, rChunk.lines) && lChunk.baseCount === rChunk.baseCount) {
-        mergedLines.push(...lChunk.lines);
-        baseCursor = Math.max(baseCursor, lEnd);
-        lIdx++;
-        rIdx++;
-      } else if (lEnd <= rChunk.baseStart) {
-        mergedLines.push(...lChunk.lines);
-        baseCursor = Math.max(baseCursor, lEnd);
-        lIdx++;
-      } else if (rEnd <= lChunk.baseStart) {
-        mergedLines.push(...rChunk.lines);
-        baseCursor = Math.max(baseCursor, rEnd);
-        rIdx++;
-      } else {
-        const overlapBaseStart = Math.min(lChunk.baseStart, rChunk.baseStart);
-        const overlapBaseEnd = Math.max(lEnd, rEnd);
-        const conflictBase = baseLines.slice(overlapBaseStart, overlapBaseEnd);
-        conflicts.push({
-          base: conflictBase,
-          local: lChunk.lines,
-          remote: rChunk.lines,
-        });
-        return { success: false, conflicts };
-      }
+    if (
+      lChunk.baseStart === rChunk.baseStart &&
+      lChunk.baseCount === rChunk.baseCount &&
+      arraysEqual(lChunk.lines, rChunk.lines)
+    ) {
+      applyChunk(lChunk);
+      lIdx++;
+      rIdx++;
+      continue;
     }
+
+    const bothPureInsert = lChunk.baseCount === 0 && rChunk.baseCount === 0;
+    const lBeforeR = bothPureInsert ? lChunk.baseStart < rChunk.baseStart : lEnd <= rChunk.baseStart;
+    const rBeforeL = bothPureInsert ? rChunk.baseStart < lChunk.baseStart : rEnd <= lChunk.baseStart;
+
+    if (lBeforeR) {
+      applyChunk(lChunk);
+      lIdx++;
+      continue;
+    }
+
+    if (rBeforeL) {
+      applyChunk(rChunk);
+      rIdx++;
+      continue;
+    }
+
+    const overlapBaseStart = Math.min(lChunk.baseStart, rChunk.baseStart);
+    const overlapBaseEnd = Math.max(lEnd, rEnd);
+    const conflictBase = baseLines.slice(overlapBaseStart, overlapBaseEnd);
+    conflicts.push({
+      base: conflictBase,
+      local: lChunk.lines,
+      remote: rChunk.lines,
+    });
+    return { success: false, conflicts };
+  }
+
+  while (baseCursor < baseLines.length) {
+    mergedLines.push(baseLines[baseCursor++]);
   }
 
   return {

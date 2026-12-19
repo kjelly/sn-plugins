@@ -887,6 +887,30 @@ test("EditorKitBridge - triggers scheduleSave on successful remote auto-merge", 
   assertEquals(harness.saves[0].text, expectedMerged);
 });
 
+test("EditorKitBridge - flags conflict and skips auto-save for different-start overlapping edits (issue #1)", async () => {
+  const initial = "a\nb\nc\nd";
+  const cases: Array<[string, string, string]> = [
+    ["note-overlap-direct", "a\nL\nd", "a\nb\nR\nd"],
+    ["note-overlap-swapped", "a\nb\nR\nd", "a\nL\nd"],
+  ];
+
+  for (const [noteId, local, remote] of cases) {
+    const harness = fakeBridgeHarness();
+    await deliverBridgeContext(harness, initial, noteId);
+
+    assert(harness.document.applyLocal(local), "apply local overlapping edit");
+    harness.bridge.notifyLocalChange(local);
+
+    await deliverBridgeContext(harness, remote, noteId);
+
+    assertEquals(harness.document.pendingRemote, remote);
+    assertEquals(harness.document.text, local);
+
+    harness.clock.runAll();
+    assertEquals(harness.saves.length, 0);
+  }
+});
+
 test("SourceLinks - detects inline link [text](url)", () => {
   const line = "Check out [Standard Notes](https://standardnotes.com) for details";
   // Inside [Standard Notes]
