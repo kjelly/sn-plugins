@@ -962,7 +962,7 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
       onSource={handleContinueWritingFallbackInSource}
       onDiscard={handleDiscardWritingFallback}
     /> : null}
-    {snapshot.pendingRemote !== undefined ? <aside className="conflict" role="alert"><span>Another device changed this note.</span><button type="button" onClick={() => bridge.resolveConflict("keep-local")} title="Keep local edits (Standard Notes creates a Conflicted Copy if needed)">Keep local</button><button type="button" onClick={() => bridge.resolveConflict("accept-remote")} title="Discard local changes and use remote version">Accept remote</button></aside> : null}
+    {snapshot.pendingRemote !== undefined ? <aside className="conflict" role="alert"><span>Another device changed this note.</span><button type="button" disabled={snapshot.locked} onClick={() => bridge.resolveConflict("keep-local")} title="Keep local edits (Standard Notes creates a Conflicted Copy if needed)">Keep local</button><button type="button" disabled={snapshot.locked} onClick={() => bridge.resolveConflict("accept-remote")} title="Discard local changes and use remote version">Accept remote</button></aside> : null}
     <div className={`workspace-layout ${sidebarOpen && mode !== "mindmap" ? "with-sidebar" : "sidebar-collapsed"}`}>
       {focusedSection ? (
         <div className="section-focus-banner" role="region" aria-label="Focused section">

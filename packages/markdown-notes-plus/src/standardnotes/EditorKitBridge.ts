@@ -87,6 +87,7 @@ export class EditorKitBridge {
 
   private scheduleSave(text: string): void {
     this.cancelPendingSave();
+    if (this.document.locked) return;
     const generation = this.saveGeneration;
     this.pendingSaveText = text;
     this.pendingSaveTimer = this.scheduler.setTimeout(() => {
@@ -170,7 +171,7 @@ export class EditorKitBridge {
         else if (kind !== "metadata") {
           this.cancelRecurringEvaluation();
           const result = this.document.receiveRemote(text);
-          if (result === "merged") {
+          if (result === "merged" && !this.document.locked) {
             this.scheduleSave(this.document.text);
           } else {
             this.cancelPendingSave();
@@ -185,7 +186,17 @@ export class EditorKitBridge {
       },
       onNoteLockToggle: (locked) => {
         if (this.disposed) return;
-        this.document.setLocked(locked);
+        if (locked) {
+          this.cancelPendingSave();
+          this.cancelRecurringEvaluation();
+          this.document.setLocked(true);
+        } else {
+          const hadPendingRemote = this.document.pendingRemote !== undefined;
+          this.document.setLocked(false);
+          if (hadPendingRemote && this.document.pendingRemote === undefined && this.document.dirty) {
+            this.scheduleSave(this.document.text);
+          }
+        }
         this.onHostChange();
       },
       onNoteValueChange: (note) => {
@@ -248,7 +259,7 @@ export class EditorKitBridge {
   }
 
   resolveConflict(choice: "keep-local" | "accept-remote"): boolean {
-    if (this.disposed) return false;
+    if (this.disposed || this.document.locked) return false;
     if (this.document.pendingRemote === undefined) return false;
     this.cancelRecurringEvaluation();
     if (choice === "keep-local" && (!this.latestNote || !this.kit)) return false;

@@ -982,7 +982,7 @@ test("EditorKitBridge - second conflicting remote update replaces pendingRemote 
   assertEquals(harness.saves.length, 0);
 });
 
-test("EditorKitBridge - locked clean re-merge stays pending and never saves local text over the remote (issue #2)", async () => {
+test("EditorKitBridge - locked clean re-merge stays pending while locked and merges cleanly on unlock (issue #2, #3)", async () => {
   const harness = fakeBridgeHarness();
   await deliverBridgeContext(harness, "a\nb", "note-issue-2-locked-remerge");
 
@@ -996,13 +996,76 @@ test("EditorKitBridge - locked clean re-merge stays pending and never saves loca
   await deliverBridgeContext(harness, "a\nR2", "note-issue-2-locked-remerge");
   assertEquals(harness.document.pendingRemote, "a\nR2");
   assertEquals(harness.document.text, "L\nb");
+  assertEquals(harness.bridge.resolveConflict("keep-local"), false);
+  assertEquals(harness.bridge.resolveConflict("accept-remote"), false);
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
 
   await harness.delegate.onNoteLockToggle?.(false);
+  assertEquals(harness.document.text, "L\nR2");
+  assertEquals(harness.document.pendingRemote, undefined);
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 1);
+  assertEquals(harness.saves[0].text, "L\nR2");
+});
+
+test("EditorKitBridge - lock blocks pre-lock/locked saves, defers clean remote update, and preserves L and R2 after unlock + edit (issue #3)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-3-full-flow");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+  await harness.delegate.onNoteLockToggle?.(true);
+
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+  assertEquals(harness.bridge.flush(), false);
+  harness.bridge.notifyLocalChange("L\nb");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  await deliverBridgeContext(harness, "a\nR2", "note-issue-3-full-flow");
+  assertEquals(harness.document.pendingRemote, "a\nR2");
+  assertEquals(harness.document.text, "L\nb");
+  assertEquals(harness.document.getBaseText(), "a\nb");
+  assertEquals(harness.bridge.resolveConflict("keep-local"), false);
+  assertEquals(harness.bridge.resolveConflict("accept-remote"), false);
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  await harness.delegate.onNoteLockToggle?.(false);
+  assertEquals(harness.document.text, "L\nR2");
+  assertEquals(harness.document.pendingRemote, undefined);
+  assertEquals(harness.document.getBaseText(), "a\nR2");
+
+  assert(harness.document.applyLocalIfCurrent(harness.document.token, "L\nR2\nL3"), "edit after unlock");
+  harness.bridge.notifyLocalChange("L\nR2\nL3");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 1);
+  assertEquals(harness.saves[0].text, "L\nR2\nL3");
+});
+
+test("EditorKitBridge - genuine conflict received while locked stays conflicted on unlock with 0 saves until resolved (issue #3)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-3-locked-conflict");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+  await harness.delegate.onNoteLockToggle?.(true);
+
+  await deliverBridgeContext(harness, "R1\nb", "note-issue-3-locked-conflict");
+  assertEquals(harness.document.pendingRemote, "R1\nb");
+  assertEquals(harness.document.text, "L\nb");
+
+  await harness.delegate.onNoteLockToggle?.(false);
+  assertEquals(harness.document.pendingRemote, "R1\nb");
+  assertEquals(harness.document.text, "L\nb");
   harness.clock.runAll();
   assertEquals(harness.saves.length, 0);
 
   assertEquals(harness.bridge.resolveConflict("accept-remote"), true);
-  assertEquals(harness.document.text, "a\nR2");
+  assertEquals(harness.document.text, "R1\nb");
+  assertEquals(harness.document.pendingRemote, undefined);
   harness.clock.runAll();
   assertEquals(harness.saves.length, 0);
 });

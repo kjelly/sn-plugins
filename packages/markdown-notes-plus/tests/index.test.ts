@@ -1257,7 +1257,7 @@ test("CanonicalDocument - clears stale pendingRemote when merge yields unchanged
   assertEquals(latest.pendingRemote, undefined);
 });
 
-test("CanonicalDocument - keeps the latest remote pending when a locked document cannot apply a clean re-merge (issue #2)", () => {
+test("CanonicalDocument - keeps the latest remote pending while locked and reconciles clean re-merge on unlock (issue #2, #3)", () => {
   const doc = new CanonicalDocument("a\nb");
   assertEquals(doc.applyLocal("L\nb"), true);
   assertEquals(doc.receiveRemote("R1\nb"), "conflicted");
@@ -1267,10 +1267,16 @@ test("CanonicalDocument - keeps the latest remote pending when a locked document
   assertEquals(doc.pendingRemote, "a\nR2");
   assertEquals(doc.text, "L\nb");
   assertEquals(doc.getBaseText(), "a\nb");
+  assertEquals(doc.resolveRemote("accept-remote"), false);
+  assertEquals(doc.resolveRemote("keep-local"), false);
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.pendingRemote, "a\nR2");
 
   doc.setLocked(false);
-  assertEquals(doc.resolveRemote("accept-remote"), true);
-  assertEquals(doc.text, "a\nR2");
+  assertEquals(doc.text, "L\nR2");
+  assertEquals(doc.pendingRemote, undefined);
+  assertEquals(doc.getBaseText(), "a\nR2");
+  assertEquals(doc.dirty, true);
 });
 
 test("CanonicalDocument - keeps a clean remote merge pending while the document is locked", () => {
@@ -1283,4 +1289,49 @@ test("CanonicalDocument - keeps a clean remote merge pending while the document 
   assertEquals(doc.text, "L\nb");
   assertEquals(doc.getBaseText(), "a\nb");
   assertEquals(doc.dirty, true);
+});
+
+test("CanonicalDocument - lock, receive clean remote update, unlock, and edit again preserves both L and R2 (issue #3)", () => {
+  const doc = new CanonicalDocument("a\nb");
+  assertEquals(doc.applyLocal("L\nb"), true);
+  doc.setLocked(true);
+
+  assertEquals(doc.applyLocal("X\nb"), false);
+  assertEquals(doc.undo(), false);
+  assertEquals(doc.receiveRemote("a\nR2"), "conflicted");
+  assertEquals(doc.getBaseText(), "a\nb");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.pendingRemote, "a\nR2");
+  assertEquals(doc.resolveRemote("keep-local"), false);
+  assertEquals(doc.resolveRemote("accept-remote"), false);
+
+  doc.setLocked(false);
+  assertEquals(doc.text, "L\nR2");
+  assertEquals(doc.getBaseText(), "a\nR2");
+  assertEquals(doc.pendingRemote, undefined);
+  assertEquals(doc.dirty, true);
+
+  assertEquals(doc.applyLocalIfCurrent(doc.token, "L\nR2\nL3"), true);
+  assertEquals(doc.text, "L\nR2\nL3");
+});
+
+test("CanonicalDocument - genuine conflict received while locked stays conflicted on unlock until resolved (issue #3)", () => {
+  const doc = new CanonicalDocument("a\nb");
+  assertEquals(doc.applyLocal("L\nb"), true);
+  doc.setLocked(true);
+
+  assertEquals(doc.receiveRemote("R1\nb"), "conflicted");
+  assertEquals(doc.pendingRemote, "R1\nb");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.getBaseText(), "a\nb");
+
+  doc.setLocked(false);
+  assertEquals(doc.pendingRemote, "R1\nb");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.getBaseText(), "a\nb");
+
+  assertEquals(doc.resolveRemote("accept-remote"), true);
+  assertEquals(doc.text, "R1\nb");
+  assertEquals(doc.pendingRemote, undefined);
+  assertEquals(doc.dirty, false);
 });
