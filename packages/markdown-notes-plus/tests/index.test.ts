@@ -32,7 +32,7 @@ import {
 } from "../src/markdown/analysis.ts";
 import { groupTasksByHeading } from "../src/tasks/TaskIndex.ts";
 import { createTextChangeSet, mapTextPosition } from "../src/document/PositionMap.ts";
-import { CanonicalDocument } from "../src/document/CanonicalDocument.ts";
+import { CanonicalDocument, type DocumentState } from "../src/document/CanonicalDocument.ts";
 import { reconcileSectionAnchor } from "../src/document/SectionAnchor.ts";
 import { assessWritingMutation, assessWritingRoundTrip, WritingEditorChangeGate } from "../src/editor/WritingEditorLifecycle.ts";
 import { EditorKitLifecycle } from "../src/standardnotes/EditorKitLifecycle.ts";
@@ -1192,4 +1192,95 @@ test("CanonicalDocument - flags conflict on overlapping remote update when dirty
   assertEquals(status, "conflicted");
   assertEquals(doc.pendingRemote, "# Header\n\nSection A (remote)\n");
   assertEquals(doc.text, "# Header\n\nSection A (local)\n");
+});
+
+test("CanonicalDocument - clears stale pendingRemote when a newer remote merges cleanly (issue #2)", () => {
+  const doc = new CanonicalDocument("a\nb");
+  const snapshots: DocumentState[] = [];
+  doc.subscribe((state) => snapshots.push(state));
+
+  assertEquals(doc.applyLocal("L\nb"), true);
+  assertEquals(doc.receiveRemote("R1\nb"), "conflicted");
+  assertEquals(doc.pendingRemote, "R1\nb");
+  assertEquals(doc.getBaseText(), "a\nb");
+
+  assertEquals(doc.receiveRemote("a\nR2"), "merged");
+  assertEquals(doc.text, "L\nR2");
+  assertEquals(doc.pendingRemote, undefined);
+  assertEquals(doc.getBaseText(), "a\nR2");
+  assertEquals(doc.dirty, true);
+
+  const latest = snapshots[snapshots.length - 1];
+  assertEquals(latest.text, "L\nR2");
+  assertEquals(latest.pendingRemote, undefined);
+
+  assertEquals(doc.resolveRemote("accept-remote"), false);
+  assertEquals(doc.text, "L\nR2");
+});
+
+test("CanonicalDocument - clears stale pendingRemote when latest remote matches local text (issue #2)", () => {
+  const doc = new CanonicalDocument("a\nb");
+  const snapshots: DocumentState[] = [];
+  doc.subscribe((state) => snapshots.push(state));
+
+  assertEquals(doc.applyLocal("L\nb"), true);
+  assertEquals(doc.receiveRemote("R1\nb"), "conflicted");
+  assertEquals(doc.pendingRemote, "R1\nb");
+
+  assertEquals(doc.receiveRemote("L\nb"), "initialized");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.pendingRemote, undefined);
+  assertEquals(doc.getBaseText(), "L\nb");
+
+  const latest = snapshots[snapshots.length - 1];
+  assertEquals(latest.pendingRemote, undefined);
+
+  assertEquals(doc.resolveRemote("accept-remote"), false);
+  assertEquals(doc.text, "L\nb");
+});
+
+test("CanonicalDocument - clears stale pendingRemote when merge yields unchanged local text (issue #2)", () => {
+  const doc = new CanonicalDocument("a\nb");
+  const snapshots: DocumentState[] = [];
+  doc.subscribe((state) => snapshots.push(state));
+
+  assertEquals(doc.applyLocal("L\nb"), true);
+  assertEquals(doc.receiveRemote("R1\nb"), "conflicted");
+  assertEquals(doc.pendingRemote, "R1\nb");
+
+  assertEquals(doc.receiveRemote("a\nb"), "merged");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.pendingRemote, undefined);
+  assertEquals(doc.getBaseText(), "a\nb");
+
+  const latest = snapshots[snapshots.length - 1];
+  assertEquals(latest.pendingRemote, undefined);
+});
+
+test("CanonicalDocument - keeps the latest remote pending when a locked document cannot apply a clean re-merge (issue #2)", () => {
+  const doc = new CanonicalDocument("a\nb");
+  assertEquals(doc.applyLocal("L\nb"), true);
+  assertEquals(doc.receiveRemote("R1\nb"), "conflicted");
+
+  doc.setLocked(true);
+  assertEquals(doc.receiveRemote("a\nR2"), "conflicted");
+  assertEquals(doc.pendingRemote, "a\nR2");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.getBaseText(), "a\nb");
+
+  doc.setLocked(false);
+  assertEquals(doc.resolveRemote("accept-remote"), true);
+  assertEquals(doc.text, "a\nR2");
+});
+
+test("CanonicalDocument - keeps a clean remote merge pending while the document is locked", () => {
+  const doc = new CanonicalDocument("a\nb");
+  assertEquals(doc.applyLocal("L\nb"), true);
+
+  doc.setLocked(true);
+  assertEquals(doc.receiveRemote("a\nR2"), "conflicted");
+  assertEquals(doc.pendingRemote, "a\nR2");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.getBaseText(), "a\nb");
+  assertEquals(doc.dirty, true);
 });

@@ -93,12 +93,27 @@ export class CanonicalDocument {
     }
     if (text === this.text) {
       this.baseText = text;
+      if (this.state.pendingRemote !== undefined) {
+        this.revision += 1;
+        this.state = { ...this.state, pendingRemote: undefined };
+        this.emit();
+      }
       return "initialized";
     }
     const merge = threeWayMerge(this.baseText, this.text, text);
-    if (merge.success && merge.text !== undefined) {
+    // A locked document rejects a changed merge. Keep the latest remote pending
+    // instead of advancing the base and letting a later save discard it.
+    if (merge.success && merge.text !== undefined && (!this.locked || merge.text === this.text)) {
+      const hadPendingRemote = this.state.pendingRemote !== undefined;
       this.baseText = text;
-      this.applyLocal(merge.text);
+      if (hadPendingRemote) {
+        this.state = { ...this.state, pendingRemote: undefined };
+      }
+      const applied = this.applyLocal(merge.text);
+      if (!applied && hadPendingRemote) {
+        this.revision += 1;
+        this.emit();
+      }
       return "merged";
     }
     this.revision += 1;
