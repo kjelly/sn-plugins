@@ -101,7 +101,9 @@ export class CanonicalDocument {
       return "initialized";
     }
     const merge = threeWayMerge(this.baseText, this.text, text);
-    if (merge.success && merge.text !== undefined) {
+    // A locked document rejects a changed merge. Keep the latest remote pending
+    // instead of advancing the base and letting a later save discard it.
+    if (merge.success && merge.text !== undefined && (!this.locked || merge.text === this.text)) {
       const hadPendingRemote = this.state.pendingRemote !== undefined;
       this.baseText = text;
       if (hadPendingRemote) {

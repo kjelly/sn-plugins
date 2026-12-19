@@ -982,6 +982,31 @@ test("EditorKitBridge - second conflicting remote update replaces pendingRemote 
   assertEquals(harness.saves.length, 0);
 });
 
+test("EditorKitBridge - locked clean re-merge stays pending and never saves local text over the remote (issue #2)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-2-locked-remerge");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+  await harness.delegate.onNoteLockToggle?.(true);
+
+  await deliverBridgeContext(harness, "R1\nb", "note-issue-2-locked-remerge");
+  assertEquals(harness.document.pendingRemote, "R1\nb");
+
+  await deliverBridgeContext(harness, "a\nR2", "note-issue-2-locked-remerge");
+  assertEquals(harness.document.pendingRemote, "a\nR2");
+  assertEquals(harness.document.text, "L\nb");
+
+  await harness.delegate.onNoteLockToggle?.(false);
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  assertEquals(harness.bridge.resolveConflict("accept-remote"), true);
+  assertEquals(harness.document.text, "a\nR2");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+});
+
 test("SourceLinks - detects inline link [text](url)", () => {
   const line = "Check out [Standard Notes](https://standardnotes.com) for details";
   // Inside [Standard Notes]

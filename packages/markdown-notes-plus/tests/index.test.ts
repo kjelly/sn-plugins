@@ -1256,3 +1256,31 @@ test("CanonicalDocument - clears stale pendingRemote when merge yields unchanged
   const latest = snapshots[snapshots.length - 1];
   assertEquals(latest.pendingRemote, undefined);
 });
+
+test("CanonicalDocument - keeps the latest remote pending when a locked document cannot apply a clean re-merge (issue #2)", () => {
+  const doc = new CanonicalDocument("a\nb");
+  assertEquals(doc.applyLocal("L\nb"), true);
+  assertEquals(doc.receiveRemote("R1\nb"), "conflicted");
+
+  doc.setLocked(true);
+  assertEquals(doc.receiveRemote("a\nR2"), "conflicted");
+  assertEquals(doc.pendingRemote, "a\nR2");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.getBaseText(), "a\nb");
+
+  doc.setLocked(false);
+  assertEquals(doc.resolveRemote("accept-remote"), true);
+  assertEquals(doc.text, "a\nR2");
+});
+
+test("CanonicalDocument - keeps a clean remote merge pending while the document is locked", () => {
+  const doc = new CanonicalDocument("a\nb");
+  assertEquals(doc.applyLocal("L\nb"), true);
+
+  doc.setLocked(true);
+  assertEquals(doc.receiveRemote("a\nR2"), "conflicted");
+  assertEquals(doc.pendingRemote, "a\nR2");
+  assertEquals(doc.text, "L\nb");
+  assertEquals(doc.getBaseText(), "a\nb");
+  assertEquals(doc.dirty, true);
+});
