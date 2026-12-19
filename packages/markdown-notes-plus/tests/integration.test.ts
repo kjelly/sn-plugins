@@ -911,6 +911,77 @@ test("EditorKitBridge - flags conflict and skips auto-save for different-start o
   }
 });
 
+test("EditorKitBridge - re-merge after conflict clears stale pendingRemote and saves merged result once (issue #2)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-2-remerge");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+
+  await deliverBridgeContext(harness, "R1\nb", "note-issue-2-remerge");
+  assertEquals(harness.document.pendingRemote, "R1\nb");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  await deliverBridgeContext(harness, "a\nR2", "note-issue-2-remerge");
+  assertEquals(harness.document.pendingRemote, undefined);
+  assertEquals(harness.document.text, "L\nR2");
+  assertEquals(harness.document.dirty, true);
+  assertEquals(harness.bridge.resolveConflict("accept-remote"), false);
+
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 1);
+  assertEquals(harness.saves[0].text, "L\nR2");
+});
+
+test("EditorKitBridge - same-as-local remote update after conflict clears stale pendingRemote with 0 saves (issue #2)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-2-same-as-local");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+
+  await deliverBridgeContext(harness, "R1\nb", "note-issue-2-same-as-local");
+  assertEquals(harness.document.pendingRemote, "R1\nb");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  await deliverBridgeContext(harness, "L\nb", "note-issue-2-same-as-local");
+  assertEquals(harness.document.pendingRemote, undefined);
+  assertEquals(harness.document.text, "L\nb");
+  assertEquals(harness.bridge.resolveConflict("accept-remote"), false);
+
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+});
+
+test("EditorKitBridge - second conflicting remote update replaces pendingRemote and Accept remote uses latest only (issue #2)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-2-second-conflict");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+
+  await deliverBridgeContext(harness, "R1\nb", "note-issue-2-second-conflict");
+  assertEquals(harness.document.pendingRemote, "R1\nb");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  await deliverBridgeContext(harness, "R2\nb", "note-issue-2-second-conflict");
+  assertEquals(harness.document.pendingRemote, "R2\nb");
+  assertEquals(harness.document.text, "L\nb");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  assertEquals(harness.bridge.resolveConflict("accept-remote"), true);
+  assertEquals(harness.document.text, "R2\nb");
+  assertEquals(harness.document.pendingRemote, undefined);
+  assertEquals(harness.document.dirty, false);
+
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+});
+
 test("SourceLinks - detects inline link [text](url)", () => {
   const line = "Check out [Standard Notes](https://standardnotes.com) for details";
   // Inside [Standard Notes]
