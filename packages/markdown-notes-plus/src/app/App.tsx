@@ -63,7 +63,7 @@ import {
 import type { ReviewReport } from "../review/ReviewDiagnostics.ts";
 import { useVisualViewport } from "./useVisualViewport.ts";
 import { scrollToolbarWithWheel } from "../utils/toolbarWheel.ts";
-import { analyzeKanban } from "../kanban/KanbanModel.ts";
+import { isKanbanSuitable } from "../kanban/KanbanModel.ts";
 import { moveKanbanCard } from "../kanban/KanbanMove.ts";
 import type { KanbanMoveCommand } from "../kanban/KanbanView.tsx";
 import { PERF_MARKS, PERF_MEASURES } from "../performance/PerfNames.ts";
@@ -371,8 +371,7 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     markAndMeasurePerf(PERF_MARKS.analysisEnd, PERF_MEASURES.analysis, PERF_MARKS.analysisStart);
     return result;
   }, [snapshot.text]);
-  const kanban = useMemo(() => analyzeKanban(snapshot.text, analysis), [snapshot.text, analysis]);
-  const kanbanSuitable = kanban.candidates.length > 0;
+  const kanbanSuitable = useMemo(() => isKanbanSuitable(analysis), [analysis]);
   const mindmapSuitable = isMindmapSuitable(snapshot.text, analysis);
   const flashcardSuitable = isFlashcardSuitable(analysis);
   const currentSection = activeSectionAnchor === undefined ? undefined : analysis.sectionByAnchor(activeSectionAnchor);
