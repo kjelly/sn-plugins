@@ -61,6 +61,10 @@ export class CanonicalDocument {
   setLocked(locked: boolean): void {
     if (this.state.locked === locked) return;
     this.state = { ...this.state, locked };
+    if (!locked && this.state.pendingRemote !== undefined) {
+      this.receiveRemote(this.state.pendingRemote);
+      return;
+    }
     this.emit();
   }
 
@@ -131,6 +135,7 @@ export class CanonicalDocument {
   }
 
   resolveRemote(choice: "keep-local" | "accept-remote"): boolean {
+    if (this.locked) return false;
     const remote = this.pendingRemote;
     if (remote === undefined) return false;
     if (choice === "accept-remote") {
