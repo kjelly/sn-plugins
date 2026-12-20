@@ -557,3 +557,24 @@ test("ThreeWayMerge - keeps an edit near the end of a long text with repeated li
   const result = threeWayMerge(rows.join("\n"), tailEdit.join("\n"), headEdit.join("\n"));
   assertEquals(result.text, merged.join("\n"));
 });
+
+test("ThreeWayMerge - merges an edit with a large deletion or insertion on the other side", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  const base = rows.join("\n");
+  const firstFive = rows.slice(0, 5).join("\n");
+  const edited = ["edited", ...rows.slice(1)].join("\n");
+  const grown = [...rows, ...Array.from({ length: 300 }, (_, i) => `added ${i}`)].join("\n");
+
+  for (const end of ["", "\n"]) {
+    for (const [lhs, rhs] of [[firstFive, edited], [edited, firstFive]] as const) {
+      const result = threeWayMerge(base + end, lhs + end, rhs + end);
+      assertEquals(result.success, true);
+      assertEquals(result.text, ["edited", ...rows.slice(1, 5)].join("\n") + end);
+    }
+    for (const [lhs, rhs] of [[grown, edited], [edited, grown]] as const) {
+      const result = threeWayMerge(base + end, lhs + end, rhs + end);
+      assertEquals(result.success, true);
+      assertEquals(result.text, ["edited", ...rows.slice(1), ...Array.from({ length: 300 }, (_, i) => `added ${i}`)].join("\n") + end);
+    }
+  }
+});

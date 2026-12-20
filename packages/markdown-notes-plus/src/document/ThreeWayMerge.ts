@@ -51,7 +51,8 @@ function matchLines(a: string[], b: string[]): Int32Array | null {
   if (Math.min(n, m) > 0xffff) return null;
 
   const widest = Math.max(n, m);
-  for (let reach = 16; ; reach *= 4) {
+  // The edit distance is at least the difference of the lengths, so the band must reach the end cell from the start.
+  for (let reach = Math.max(16, Math.abs(n - m)); ; reach *= 4) {
     const band = Math.min(reach, widest);
     // Row i holds the columns within `band` of the diagonal.
     const first = (i: number): number => Math.max(0, i - band);
