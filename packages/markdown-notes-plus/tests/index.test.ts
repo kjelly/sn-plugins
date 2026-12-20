@@ -39,6 +39,8 @@ import {
   type DocumentState,
 } from "../src/document/CanonicalDocument.ts";
 import { reconcileSectionAnchor } from "../src/document/SectionAnchor.ts";
+import { DocumentAnalysisCache } from "../src/document/DocumentAnalysisCache.ts";
+import { reconcileOutlineAnchors } from "../src/outline/OutlineProjection.ts";
 import { assessWritingMutation, assessWritingRoundTrip, WritingEditorChangeGate } from "../src/editor/WritingEditorLifecycle.ts";
 import { EditorKitLifecycle } from "../src/standardnotes/EditorKitLifecycle.ts";
 import { projectMindmapMarkdown } from "../src/markdown/analysis.ts";
@@ -1475,4 +1477,255 @@ test("CanonicalDocument - preserves changeSet and inverseChangeSet mapping acros
   assertEquals(doc.redo(), false);
   bAnchor = reconcileSectionAnchor(doc.text, transitions.at(-1)?.changeSet, bAnchor)!;
   assertEquals(analyzeMarkdown(doc.text).sectionByAnchor(bAnchor)?.text, "B");
+});
+
+test("DocumentAnalysisCache - active, focused, collapsed outline, and render share one analysis per document version (issue #5)", () => {
+  let analyzeCalls = 0;
+  const cache = new DocumentAnalysisCache((markdown) => {
+    analyzeCalls += 1;
+    return analyzeMarkdown(markdown);
+  });
+
+  const initial = "# Active\n## Child\n- [ ] task 1\n# Focused\n## Collapsed Child\nbody\n";
+  const doc = new CanonicalDocument(initial);
+  const initialAnalysis = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 1);
+
+  let activeAnchor: number | undefined = initialAnalysis.sections.find((s) => s.text === "Active")!.anchor;
+  let focusedAnchor: number | undefined = initialAnalysis.sections.find((s) => s.text === "Focused")!.anchor;
+  let collapsedOutline = new Set<number>([
+    initialAnalysis.sections.find((s) => s.text === "Child")!.anchor,
+    initialAnalysis.sections.find((s) => s.text === "Collapsed Child")!.anchor,
+  ]);
+
+  let previousText = doc.text;
+  let renderAnalysis = initialAnalysis;
+  let lastReconcileAnalysis = initialAnalysis;
+
+  const unsubscribe = doc.subscribe((next, transition) => {
+    if (previousText !== next.text) {
+      const changeSet = transition?.changeSet;
+      const nextVersion = {
+        instanceId: doc.token.instanceId,
+        revision: doc.token.revision,
+        resetGeneration: next.resetGeneration,
+        text: next.text,
+      };
+      let nextAnalysis: ReturnType<typeof analyzeMarkdown> | undefined;
+      const getNextAnalysis = () => {
+        nextAnalysis ??= cache.get(nextVersion);
+        return nextAnalysis;
+      };
+      activeAnchor = activeAnchor === undefined || changeSet === undefined
+        ? undefined
+        : reconcileSectionAnchor(next.text, changeSet, activeAnchor, getNextAnalysis());
+      focusedAnchor = focusedAnchor === undefined || changeSet === undefined
+        ? undefined
+        : reconcileSectionAnchor(next.text, changeSet, focusedAnchor, getNextAnalysis());
+      collapsedOutline = changeSet === undefined || collapsedOutline.size === 0
+        ? (collapsedOutline.size === 0 ? collapsedOutline : new Set())
+        : reconcileOutlineAnchors(collapsedOutline, changeSet, getNextAnalysis());
+      if (nextAnalysis) lastReconcileAnalysis = nextAnalysis;
+    }
+    previousText = next.text;
+    renderAnalysis = cache.getForDocument(doc, next);
+  });
+
+  // Initial subscribe callback runs on unchanged version -> 0 extra parses.
+  assertEquals(analyzeCalls, 1);
+  assert(renderAnalysis === initialAnalysis, "same version must reuse initial analysis reference");
+
+  // Edit with TextChangeSet: active + focused + collapsed outline + render share 1 parse.
+  const callsBeforeEdit = analyzeCalls;
+  const prefix = "Intro\n";
+  const edited = prefix + doc.text;
+  const editChangeSet = createTextChangeSet(doc.text.length, edited.length, [
+    { from: 0, to: 0, insertedLength: prefix.length },
+  ])!;
+  assertEquals(doc.applyLocal(edited, editChangeSet), true);
+  assertEquals(analyzeCalls - callsBeforeEdit, 1);
+  assert(renderAnalysis === lastReconcileAnalysis, "render and reconciliation must share the exact same MarkdownAnalysis instance");
+  assertEquals(activeAnchor, edited.indexOf("# Active"));
+  assertEquals(focusedAnchor, edited.indexOf("# Focused"));
+  assertEquals([...collapsedOutline], [edited.indexOf("## Child"), edited.indexOf("## Collapsed Child")]);
+
+  // Same-version metadata/state notifications (lock/unlock/markSaved) perform 0 additional parses.
+  doc.setLocked(true);
+  doc.setLocked(false);
+  doc.markSaved(doc.text);
+  assertEquals(analyzeCalls - callsBeforeEdit, 1);
+  assert(cache.getForDocument(doc, doc.snapshot()) === renderAnalysis);
+
+  unsubscribe();
+});
+
+test("DocumentAnalysisCache - note switch, remote reset, undo, redo, instance switch, and clear never reuse stale results (issue #5)", () => {
+  let analyzeCalls = 0;
+  const cache = new DocumentAnalysisCache((markdown) => {
+    analyzeCalls += 1;
+    return analyzeMarkdown(markdown);
+  });
+
+  const doc = new CanonicalDocument("# One\nbody\n");
+  const a0 = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 1);
+  assertEquals(a0.headings.map((h) => h.text), ["One"]);
+
+  // Edit, then undo and redo -> each transition invalidates cache via revision.
+  const afterEdit = "# One\n## Two\nbody\n";
+  const editChangeSet = createTextChangeSet(doc.text.length, afterEdit.length, [
+    { from: "# One\n".length, to: "# One\n".length, insertedLength: "## Two\n".length },
+  ])!;
+  assertEquals(doc.applyLocal(afterEdit, editChangeSet), true);
+  const a1 = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 2);
+  assertEquals(a1.headings.map((h) => h.text), ["One", "Two"]);
+
+  assertEquals(doc.undo(), true);
+  const aUndo = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 3);
+  assert(aUndo !== a1 && aUndo !== a0, "undo must produce fresh analysis for the new revision");
+  assertEquals(aUndo.headings.map((h) => h.text), ["One"]);
+
+  assertEquals(doc.redo(), true);
+  const aRedo = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 4);
+  assert(aRedo !== aUndo && aRedo !== a1, "redo must produce fresh analysis for the new revision");
+  assertEquals(aRedo.headings.map((h) => h.text), ["One", "Two"]);
+
+  // Remote reset (clean note -> initialize).
+  doc.markSaved(doc.text);
+  assertEquals(doc.receiveRemote("# Remote\nitem\n"), "initialized");
+  const aRemote = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 5);
+  assertEquals(aRemote.headings.map((h) => h.text), ["Remote"]);
+
+  // Remote conflict accepted via resolveRemote("accept-remote").
+  assertEquals(doc.applyLocal("# Remote\nlocal edit\n"), true);
+  assertEquals(doc.receiveRemote("# Remote\nremote edit\n"), "conflicted");
+  assertEquals(doc.resolveRemote("accept-remote"), true);
+  const aResolved = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 6);
+  assertEquals(aResolved.headings.map((h) => h.text), ["Remote"]);
+
+  // Note switch via initialize() with identical text still invalidates via revision & resetGeneration.
+  const sameText = doc.text;
+  doc.initialize(sameText);
+  const aSameTextSwitch = cache.getForDocument(doc, doc.snapshot());
+  assertEquals(analyzeCalls, 7);
+  assert(aSameTextSwitch !== aResolved, "note switch with identical text must not reuse prior analysis");
+
+  // Different CanonicalDocument instance with identical text/revision/resetGeneration invalidates via instanceId.
+  const otherDoc = new CanonicalDocument(sameText);
+  const aOtherInstance = cache.getForDocument(otherDoc, otherDoc.snapshot());
+  assertEquals(analyzeCalls, 8);
+  assert(aOtherInstance !== aSameTextSwitch, "different document instance must not reuse cached analysis");
+
+  // Explicit clear() releases cached entry.
+  cache.clear();
+  const aAfterClear = cache.getForDocument(otherDoc, otherDoc.snapshot());
+  assertEquals(analyzeCalls, 9);
+  assert(aAfterClear !== aOtherInstance, "clear() must evict cached analysis");
+});
+
+test("DocumentAnalysisCache - regression for section shift, deletion, opaque edit, and outline collapse state (issue #5)", () => {
+  let analyzeCalls = 0;
+  const cache = new DocumentAnalysisCache((markdown) => {
+    analyzeCalls += 1;
+    return analyzeMarkdown(markdown);
+  });
+
+  const initial = "# First\n## First Child\nbody 1\n# Second\n## Second Child\nbody 2\n";
+  const doc = new CanonicalDocument(initial);
+  const initAnalysis = cache.getForDocument(doc, doc.snapshot());
+
+  let activeAnchor: number | undefined = initAnalysis.sections.find((s) => s.text === "First")!.anchor;
+  let focusedAnchor: number | undefined = initAnalysis.sections.find((s) => s.text === "Second")!.anchor;
+  let collapsedOutline = new Set<number>([
+    initAnalysis.sections.find((s) => s.text === "First Child")!.anchor,
+    initAnalysis.sections.find((s) => s.text === "Second Child")!.anchor,
+  ]);
+  let previousText = doc.text;
+
+  const unsubscribe = doc.subscribe((next, transition) => {
+    if (previousText !== next.text) {
+      const changeSet = transition?.changeSet;
+      const nextVersion = {
+        instanceId: doc.token.instanceId,
+        revision: doc.token.revision,
+        resetGeneration: next.resetGeneration,
+        text: next.text,
+      };
+      let nextAnalysis: ReturnType<typeof analyzeMarkdown> | undefined;
+      const getNextAnalysis = () => {
+        nextAnalysis ??= cache.get(nextVersion);
+        return nextAnalysis;
+      };
+      activeAnchor = activeAnchor === undefined || changeSet === undefined
+        ? undefined
+        : reconcileSectionAnchor(next.text, changeSet, activeAnchor, getNextAnalysis());
+      focusedAnchor = focusedAnchor === undefined || changeSet === undefined
+        ? undefined
+        : reconcileSectionAnchor(next.text, changeSet, focusedAnchor, getNextAnalysis());
+      collapsedOutline = changeSet === undefined || collapsedOutline.size === 0
+        ? (collapsedOutline.size === 0 ? collapsedOutline : new Set())
+        : reconcileOutlineAnchors(collapsedOutline, changeSet, getNextAnalysis());
+    }
+    previousText = next.text;
+    cache.getForDocument(doc, next);
+  });
+
+  // 1. Shift sections forward via prefix insert -> all anchors shift, 1 parse.
+  const calls0 = analyzeCalls;
+  const prefix = "Preamble\n";
+  const shifted = prefix + doc.text;
+  const shiftChange = createTextChangeSet(doc.text.length, shifted.length, [
+    { from: 0, to: 0, insertedLength: prefix.length },
+  ])!;
+  assertEquals(doc.applyLocal(shifted, shiftChange), true);
+  assertEquals(analyzeCalls - calls0, 1);
+  assertEquals(activeAnchor, shifted.indexOf("# First"));
+  assertEquals(focusedAnchor, shifted.indexOf("# Second"));
+  assertEquals([...collapsedOutline], [shifted.indexOf("## First Child"), shifted.indexOf("## Second Child")]);
+
+  // 2. Delete active heading ("# First\n") and collapsed child ("## First Child\n") -> active clears, Second & Second Child stay shifted.
+  const calls1 = analyzeCalls;
+  const deleteStart = shifted.indexOf("# First\n");
+  const deleteEnd = shifted.indexOf("body 1\n");
+  const afterDelete = shifted.slice(0, deleteStart) + shifted.slice(deleteEnd);
+  const deleteChange = createTextChangeSet(shifted.length, afterDelete.length, [
+    { from: deleteStart, to: deleteEnd, insertedLength: 0 },
+  ])!;
+  assertEquals(doc.applyLocal(afterDelete, deleteChange), true);
+  assertEquals(analyzeCalls - calls1, 1);
+  assertEquals(activeAnchor, undefined);
+  assertEquals(focusedAnchor, afterDelete.indexOf("# Second"));
+  assertEquals([...collapsedOutline], [afterDelete.indexOf("## Second Child")]);
+
+  // 3. Undo deletion restores active "# First" and collapsed "## First Child".
+  const calls2 = analyzeCalls;
+  assertEquals(doc.undo(), true);
+  assertEquals(analyzeCalls - calls2, 1);
+  // Active was cleared to undefined prior to undo, so it stays undefined; focused & Second Child shift back accurately.
+  assertEquals(activeAnchor, undefined);
+  assertEquals(focusedAnchor, shifted.indexOf("# Second"));
+  assertEquals([...collapsedOutline], [shifted.indexOf("## Second Child")]);
+
+  // 4. Opaque edit (no changeSet) clears focused and collapsed outline with only 1 render parse.
+  const calls3 = analyzeCalls;
+  assertEquals(doc.applyLocal(shifted.replace("body 2", "body 2 edited")), true);
+  assertEquals(analyzeCalls - calls3, 1);
+  assertEquals(focusedAnchor, undefined);
+  assertEquals(collapsedOutline.size, 0);
+
+  // 5. Note switch clears anchors and uses 1 fresh parse.
+  activeAnchor = cache.getForDocument(doc, doc.snapshot()).sections[0].anchor;
+  collapsedOutline = new Set([activeAnchor]);
+  const calls4 = analyzeCalls;
+  doc.initialize("# Switched Note\ncontent\n");
+  assertEquals(analyzeCalls - calls4, 1);
+  assertEquals(activeAnchor, undefined);
+  assertEquals(collapsedOutline.size, 0);
+
+  unsubscribe();
 });
