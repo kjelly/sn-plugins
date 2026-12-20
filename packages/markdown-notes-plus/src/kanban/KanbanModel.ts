@@ -122,34 +122,6 @@ function buildBoardColumns(
   }));
 }
 
-function findValidColumnEntry(
-  validColumns: ValidColumnEntry[],
-  offset: number,
-  cursor: number,
-): { entry?: ValidColumnEntry; cursor: number } {
-  while (cursor < validColumns.length && validColumns[cursor].column.section.to <= offset) {
-    cursor += 1;
-  }
-  if (cursor < validColumns.length) {
-    const candidate = validColumns[cursor];
-    if (offset >= candidate.column.section.from) {
-      return { entry: candidate, cursor };
-    }
-  }
-  if (cursor > 0 && offset < validColumns[cursor - 1].column.section.to) {
-    let low = 0;
-    let high = validColumns.length - 1;
-    while (low <= high) {
-      const mid = (low + high) >>> 1;
-      const section = validColumns[mid].column.section;
-      if (offset < section.from) high = mid - 1;
-      else if (offset >= section.to) low = mid + 1;
-      else return { entry: validColumns[mid], cursor };
-    }
-  }
-  return { cursor };
-}
-
 /** Check whether the analyzed Markdown contains at least one valid Kanban board without constructing cards. */
 export function isKanbanSuitable(analysis: MarkdownAnalysis): boolean {
   if (analysis.sections.length < 3) return false;
@@ -211,15 +183,16 @@ export function analyzeKanban(markdown: string, analysis: MarkdownAnalysis = ana
         factByRootTaskFrom.set(fact.rootTaskFrom, fact);
       }
     }
+    // Sections and tasks both follow document order, so a forward cursor pairs each task with its column.
     let cursor = 0;
     for (const task of analysis.tasks) {
       if (task.depth !== 0) continue;
-      const match = findValidColumnEntry(validColumns, task.from, cursor);
-      cursor = match.cursor;
-      if (!match.entry) continue;
+      while (cursor < validColumns.length && validColumns[cursor].column.section.to <= task.from) cursor += 1;
+      const entry = validColumns[cursor];
+      if (!entry || task.from < entry.column.section.from) continue;
       const fact = factByRootTaskFrom.get(task.from);
       if (!fact) continue;
-      const { boardAnchor, column } = match.entry;
+      const { boardAnchor, column } = entry;
       const card: KanbanCard = {
         boardAnchor,
         cardAnchor: task.from,
