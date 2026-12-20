@@ -3,7 +3,7 @@ import { test } from "bun:test";
 function assert(condition: unknown, message = "assertion failed"): asserts condition { if (!condition) throw new Error(message); }
 function assertEquals<T>(actual: T, expected: T): void { if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`); }
 import { analyzeMarkdown } from "../src/markdown/analysis.ts";
-import { analyzeKanban } from "../src/kanban/KanbanModel.ts";
+import { analyzeKanban, isKanbanSuitable } from "../src/kanban/KanbanModel.ts";
 import { scanMarkdownStructure, splitMarkdownLines, splitPhysicalLines } from "../src/markdown/structureScanner.ts";
 
 const boardMarkdown = `# Board
@@ -119,5 +119,87 @@ test("Kanban model rejects boards with duplicate column names or fewer than 2 co
   const singleColModel = analyzeKanban(singleColSource);
   assertEquals(singleColModel.candidates.length, 0);
   assertEquals(singleColModel.boards.length, 0);
+});
+
+test("isKanbanSuitable detects board eligibility without touching task arrays or sectionAt", () => {
+  const validAnalysis = analyzeMarkdown(boardMarkdown);
+  const guarded = {
+    ...validAnalysis,
+    get tasks(): never {
+      throw new Error("isKanbanSuitable must not read tasks");
+    },
+    get movableTaskSubtrees(): never {
+      throw new Error("isKanbanSuitable must not read movableTaskSubtrees");
+    },
+    sectionAt(): never {
+      throw new Error("isKanbanSuitable must not call sectionAt");
+    },
+  };
+  assertEquals(isKanbanSuitable(guarded), true);
+
+  const nestedValid = analyzeMarkdown(`# Parent
+## Backlog
+### Detail
+- [ ] leaked parent task
+### Child board
+#### Backlog
+- [ ] nested card
+#### Doing
+## Doing
+`);
+  assertEquals(isKanbanSuitable(nestedValid), true);
+
+  assertEquals(isKanbanSuitable(analyzeMarkdown("# Title\n## OnlyOne\n- [ ] Task\n")), false);
+  assertEquals(isKanbanSuitable(analyzeMarkdown("# Duplicate\n## Doing\n## Doing\n")), false);
+  assertEquals(isKanbanSuitable(analyzeMarkdown("# Board\n## Backlog\n### Sub\n## Doing\n")), false);
+});
+
+test("analyzeKanban preserves card ordering, nested tasks, source-only cards, and multiple boards", () => {
+  const source = `# First
+## Todo
+- [ ] T1
+  - [ ] Nested 1
+- [ ] T2
+## Done
+- [x] D1
+- [ ] Unterminated source-only`;
+  const model = analyzeKanban(source);
+  assertEquals(model.candidates.length, 1);
+  assertEquals(model.candidates[0].columns[0].cards.map((card) => card.text), ["T1", "T2"]);
+  assertEquals(model.candidates[0].columns[0].cards.every((card) => card.movable), true);
+  assertEquals(model.candidates[0].columns[1].cards.map((card) => card.text), ["D1", "Unterminated source-only"]);
+  assertEquals(model.candidates[0].columns[1].cards.map((card) => card.movable), [true, false]);
+
+  const multiBoard = `# Board A
+## Left
+- [ ] A1
+## Right
+- [ ] A2
+# Source Only
+## Col 1
+### Nested
+- [ ] skipped
+### Nested Board
+#### N1
+- [ ] N card
+#### N2
+## Col 2
+# Board B
+## Open
+- [ ] B1
+## Closed
+- [x] B2
+`;
+  const multiModel = analyzeKanban(multiBoard);
+  assertEquals(multiModel.boards.map((board) => [board.title, board.valid]), [
+    ["Board A", true],
+    ["Source Only", false],
+    ["Nested Board", true],
+    ["Board B", true],
+  ]);
+  assertEquals(multiModel.candidates.map((board) => board.title), ["Board A", "Nested Board", "Board B"]);
+  assertEquals(multiModel.candidates[0].columns.map((col) => col.cards.map((c) => c.text)), [["A1"], ["A2"]]);
+  assertEquals(multiModel.candidates[1].columns.map((col) => col.cards.map((c) => c.text)), [["N card"], []]);
+  assertEquals(multiModel.candidates[2].columns.map((col) => col.cards.map((c) => c.text)), [["B1"], ["B2"]]);
 });
 
