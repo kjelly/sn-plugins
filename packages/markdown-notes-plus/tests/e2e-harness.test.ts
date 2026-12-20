@@ -1,5 +1,5 @@
 import { runCommand } from "./helpers/process.ts";
-import { chmod, mkdtemp } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
@@ -596,31 +596,34 @@ test("headless runner pre-grants and verifies notifications before Appium can la
 
 async function runNotificationPermissionVerifier(adbScript: string) {
   const fixtureDir = await mkdtemp(join(tmpdir(), "markdown-notes-plus-permission-"));
-  const adbPath = `${fixtureDir}/adb`;
-  const verifierPath = `${fixtureDir}/verify-permission.sh`;
-  const runner = await Bun.file("scripts/run-headless-e2e.sh").text();
-  const functionStart = runner.indexOf("establish_notification_permission() {");
-  const functionEnd = runner.indexOf("\n}\n\ncollect_android_diagnostics", functionStart) + 2;
+  try {
+    const adbPath = `${fixtureDir}/adb`;
+    const verifierPath = `${fixtureDir}/verify-permission.sh`;
+    const runner = await Bun.file("scripts/run-headless-e2e.sh").text();
+    const functionStart = runner.indexOf("establish_notification_permission() {");
+    const functionEnd = runner.indexOf("\n}\n\ncollect_android_diagnostics", functionStart) + 2;
 
-  await Bun.write(adbPath, adbScript);
-  await chmod(adbPath, 0o755);
-  await Bun.write(
-    verifierPath,
-    `#!/usr/bin/env bash
+    await Bun.write(adbPath, adbScript);
+    await chmod(adbPath, 0o755);
+    await Bun.write(
+      verifierPath,
+      `#!/usr/bin/env bash
 set -euo pipefail
 STANDARD_NOTES_PACKAGE="com.standardnotes"
 NOTIFICATION_PERMISSION="android.permission.POST_NOTIFICATIONS"
 ${runner.slice(functionStart, functionEnd)}
 establish_notification_permission
 `,
-  );
-  await chmod(verifierPath, 0o755);
+    );
+    await chmod(verifierPath, 0o755);
 
-  const command = runCommand("bash", {
-    args: [verifierPath],
-    env: { PATH: `${fixtureDir}:/usr/local/bin:/usr/bin:/bin` },
-  });
-  return command;
+    return await runCommand("bash", {
+      args: [verifierPath],
+      env: { PATH: `${fixtureDir}:/usr/local/bin:/usr/bin:/bin` },
+    });
+  } finally {
+    await rm(fixtureDir, { recursive: true, force: true });
+  }
 }
 
 test("notification permission verification consumes dumpsys output before matching", async () => {
@@ -881,54 +884,62 @@ test("Note options popover detection excludes the persistent trigger and matches
 
 test("headless runner fails closed when Appium Build Tools are missing", async () => {
   const androidHome = await mkdtemp(join(tmpdir(), "markdown-notes-plus-android-home-"));
-  const command = runCommand("bash", {
-    args: ["scripts/run-headless-e2e.sh"],
-    env: {
-      ANDROID_HOME: androidHome,
-      ANDROID_BUILD_TOOLS_VERSION: "35.0.0",
-      APPIUM_PORT: "4729",
-      HOME: androidHome,
-      PATH: "/usr/local/bin:/usr/bin:/bin",
-    },
-  });
-  const result = await command;
-  const output = `${new TextDecoder().decode(result.stdout)}${new TextDecoder().decode(result.stderr)}`;
+  try {
+    const command = runCommand("bash", {
+      args: ["scripts/run-headless-e2e.sh"],
+      env: {
+        ANDROID_HOME: androidHome,
+        ANDROID_BUILD_TOOLS_VERSION: "35.0.0",
+        APPIUM_PORT: "4729",
+        HOME: androidHome,
+        PATH: "/usr/local/bin:/usr/bin:/bin",
+      },
+    });
+    const result = await command;
+    const output = `${new TextDecoder().decode(result.stdout)}${new TextDecoder().decode(result.stderr)}`;
 
-  assertEquals(result.code !== 0, true, output);
-  assertEquals(output.includes("Android Build Tools 35.0.0 is missing the Appium signing tools"), true, output);
-  assertEquals(output.includes(`${androidHome}/build-tools/35.0.0/lib/apksigner.jar`), true, output);
-  assertEquals(output.includes("bash scripts/setup-headless-android.sh"), true, output);
-  assertEquals(output.includes("Checking Android Device"), false, output);
-  assertEquals(output.includes("Installing Standard Notes Official APK"), false, output);
+    assertEquals(result.code !== 0, true, output);
+    assertEquals(output.includes("Android Build Tools 35.0.0 is missing the Appium signing tools"), true, output);
+    assertEquals(output.includes(`${androidHome}/build-tools/35.0.0/lib/apksigner.jar`), true, output);
+    assertEquals(output.includes("bash scripts/setup-headless-android.sh"), true, output);
+    assertEquals(output.includes("Checking Android Device"), false, output);
+    assertEquals(output.includes("Installing Standard Notes Official APK"), false, output);
+  } finally {
+    await rm(androidHome, { recursive: true, force: true });
+  }
 });
 
 test("headless runner fails closed when a required port is occupied", async () => {
   const fixtureDir = await mkdtemp(join(tmpdir(), "markdown-notes-plus-e2e-"));
-  const fakeSs = `${fixtureDir}/ss`;
-  await Bun.write(
-    fakeSs,
-    `#!/usr/bin/env bash
+  try {
+    const fakeSs = `${fixtureDir}/ss`;
+    await Bun.write(
+      fakeSs,
+      `#!/usr/bin/env bash
 echo 'LISTEN 0 128 0.0.0.0:5173 0.0.0.0:* users:(("fixture-owner",pid=4242,fd=3))'
 `,
-  );
-  await chmod(fakeSs, 0o755);
+    );
+    await chmod(fakeSs, 0o755);
 
-  const command = runCommand("bash", {
-    args: [
-      "-c",
-      [
-        "bash scripts/run-headless-e2e.sh",
-      ].join("\n"),
-    ],
-    env: { PATH: `${fixtureDir}:/usr/local/bin:/usr/bin:/bin` },
-  });
-  const result = await command;
-  const output = `${new TextDecoder().decode(result.stdout)}${new TextDecoder().decode(result.stderr)}`;
+    const command = runCommand("bash", {
+      args: [
+        "-c",
+        [
+          "bash scripts/run-headless-e2e.sh",
+        ].join("\n"),
+      ],
+      env: { PATH: `${fixtureDir}:/usr/local/bin:/usr/bin:/bin` },
+    });
+    const result = await command;
+    const output = `${new TextDecoder().decode(result.stdout)}${new TextDecoder().decode(result.stderr)}`;
 
-  assertEquals(result.code !== 0, true, output);
-  assertEquals(output.includes("Port 5173 is already in use"), true, output);
-  assertEquals(output.includes("refusing to reuse or terminate it"), true, output);
-  assertEquals(output.includes("fixture-owner"), true, output);
+    assertEquals(result.code !== 0, true, output);
+    assertEquals(output.includes("Port 5173 is already in use"), true, output);
+    assertEquals(output.includes("refusing to reuse or terminate it"), true, output);
+    assertEquals(output.includes("fixture-owner"), true, output);
+  } finally {
+    await rm(fixtureDir, { recursive: true, force: true });
+  }
 });
 
 test("headless runner rejects a self-colliding Appium port before Android work", async () => {
