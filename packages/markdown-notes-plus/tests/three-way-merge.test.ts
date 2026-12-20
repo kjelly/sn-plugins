@@ -578,3 +578,27 @@ test("ThreeWayMerge - merges an edit with a large deletion or insertion on the o
     }
   }
 });
+
+test("ThreeWayMerge - keeps both sides instead of throwing when the alignment table would be huge", () => {
+  const rows = Array.from({ length: 40_000 }, (_, i) => `row${i}`);
+  const added = Array.from({ length: 40_000 }, (_, i) => `added${i}`);
+  const base = rows.join("\n");
+  const prepended = ["edited", ...rows].join("\n");
+  const appended = [...rows, ...added].join("\n");
+
+  for (const [local, remote] of [[prepended, appended], [appended, prepended]] as const) {
+    const result = threeWayMerge(base, local, remote);
+    assertEquals(result.success, false);
+    assertEquals(result.reason, "budget-exceeded");
+    assertEquals(result.conflicts?.[0]?.local.length, local.split("\n").length);
+    assertEquals(result.conflicts?.[0]?.remote.length, remote.split("\n").length);
+  }
+});
+
+test("ThreeWayMerge - never throws for lopsided or very long texts", () => {
+  const lines = (count: number, prefix: string): string => Array.from({ length: count }, (_, i) => (i % 3 === 2 ? "" : `${prefix}${i % 7}`)).join("\n");
+  for (const [base, local, remote] of [[1, 50_000, 3], [50_000, 1, 3], [80_000, 40_000, 5], [40_000, 80_000, 5], [3, 70_000, 70_000], [70_000, 3, 70_000], [0, 10, 70_000]]) {
+    const result = threeWayMerge(lines(base, "b"), lines(local, "l"), lines(remote, "r"));
+    assertEquals(result.success || result.reason === "conflict" || result.reason === "budget-exceeded", true);
+  }
+});

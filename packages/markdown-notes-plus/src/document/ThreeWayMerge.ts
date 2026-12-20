@@ -56,11 +56,16 @@ function matchLines(a: string[], b: string[]): Int32Array | null {
     const band = Math.min(reach, widest);
     // Row i holds the columns within `band` of the diagonal.
     const first = (i: number): number => Math.max(0, i - band);
+    // Count the cells with plain numbers, which cannot overflow, and allocate nothing until they fit the budget.
+    let cells = 0;
+    for (let i = 0; i <= n; i++) {
+      cells += Math.min(m, i + band) - first(i) + 1;
+      if (cells > MAX_ALIGNMENT_CELLS) return null;
+    }
     const rowStart = new Int32Array(n + 2);
     for (let i = 0; i <= n; i++) {
       rowStart[i + 1] = rowStart[i] + Math.min(m, i + band) - first(i) + 1;
     }
-    if (rowStart[n + 1] > MAX_ALIGNMENT_CELLS) return null;
 
     const table = new Uint16Array(rowStart[n + 1]);
     const get = (i: number, j: number): number => (j < first(i) || j > i + band ? 0 : table[rowStart[i] + j - first(i)]);
