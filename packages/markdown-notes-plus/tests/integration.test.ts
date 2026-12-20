@@ -1153,6 +1153,57 @@ test("RecurringTasks integration - toggleTask auto-appends and removes @done tag
   assertEquals(res4.markdown, "# Habits\n- [ ] Water plants @repeat(3d)\n- [ ] Buy milk\n");
 });
 
+test("EditorKitBridge - budget-exceeded merge preserves both versions without auto-saving incomplete result (issue #4)", async () => {
+  const baseLines = Array.from({ length: 1600 }, (_, i) => `base-${i}`);
+  const localLines = [...baseLines];
+  localLines[1599] = "local-tail-edit";
+  const remoteLines = Array.from({ length: 1600 }, (_, i) => `remote-${i}`);
+
+  const base = baseLines.join("\n");
+  const local = localLines.join("\n");
+  const remote = remoteLines.join("\n");
+
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, base, "note-issue-4-budget");
+
+  assert(harness.document.applyLocal(local), "apply local edit");
+  harness.bridge.notifyLocalChange(local);
+
+  await deliverBridgeContext(harness, remote, "note-issue-4-budget");
+  assertEquals(harness.document.text, local);
+  assertEquals(harness.document.pendingRemote, remote);
+  assertEquals(harness.document.dirty, true);
+  assertEquals(harness.document.getBaseText(), base);
+
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  assertEquals(harness.bridge.resolveConflict("keep-local"), true);
+  assertEquals(harness.document.text, local);
+  assertEquals(harness.document.pendingRemote, undefined);
+  assertEquals(harness.document.getBaseText(), remote);
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 1);
+  assertEquals(harness.saves[0].text, local);
+
+  // Also verify accept-remote path after budget-exceeded conflict
+  const harnessAccept = fakeBridgeHarness();
+  await deliverBridgeContext(harnessAccept, base, "note-issue-4-budget-accept");
+  assert(harnessAccept.document.applyLocal(local), "apply local edit for accept-remote");
+  harnessAccept.bridge.notifyLocalChange(local);
+  await deliverBridgeContext(harnessAccept, remote, "note-issue-4-budget-accept");
+  assertEquals(harnessAccept.document.pendingRemote, remote);
+  harnessAccept.clock.runAll();
+  assertEquals(harnessAccept.saves.length, 0);
+
+  assertEquals(harnessAccept.bridge.resolveConflict("accept-remote"), true);
+  assertEquals(harnessAccept.document.text, remote);
+  assertEquals(harnessAccept.document.pendingRemote, undefined);
+  assertEquals(harnessAccept.document.getBaseText(), remote);
+  harnessAccept.clock.runAll();
+  assertEquals(harnessAccept.saves.length, 0);
+});
+
 function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }

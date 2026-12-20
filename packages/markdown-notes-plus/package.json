@@ -29,6 +29,7 @@
     "test:e2e:flashcards": "npm run build && E2E_PROD=1 mise exec -- playwright test tests/e2e/specs/18_flashcards.spec.ts --project=chromium",
     "bench:perf": "mise exec -- bun run scripts/benchmark-performance.mjs",
     "bench:perf:compare": "mise exec -- bun run scripts/compare-performance.mjs",
+    "bench:merge": "mise exec -- bun run scripts/benchmark-three-way-merge.mjs",
     "setup:git-hooks": "bash ../../scripts/setup-git-hooks.sh",
     "prepare": "npm run setup:git-hooks",
     "typecheck": "mise exec -- tsc --noEmit && mise exec -- tsc --project tsconfig.tests.json --noEmit",

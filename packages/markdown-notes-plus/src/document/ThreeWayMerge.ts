@@ -8,6 +8,7 @@ export interface MergeResult {
   success: boolean;
   text?: string;
   conflicts?: MergeConflictHunk[];
+  reason?: "conflict" | "budget-exceeded";
 }
 
 interface DiffChunk {
@@ -16,45 +17,128 @@ interface DiffChunk {
   lines: string[];
 }
 
-function computeLcsTable(a: string[], b: string[]): number[][] {
-  const matrix: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
-  for (let i = 0; i < a.length; i++) {
-    for (let j = 0; j < b.length; j++) {
-      if (a[i] === b[j]) {
-        matrix[i + 1][j + 1] = matrix[i][j] + 1;
+const MAX_DIFF_EDIT_DISTANCE = 2048;
+const MAX_DIFF_WORK = 4_000_000;
+
+function diffLines(baseLines: string[], targetLines: string[]): DiffChunk[] | null {
+  let prefixLen = 0;
+  const minLen = Math.min(baseLines.length, targetLines.length);
+  while (prefixLen < minLen && baseLines[prefixLen] === targetLines[prefixLen]) {
+    prefixLen++;
+  }
+
+  let suffixLen = 0;
+  const maxSuffix = minLen - prefixLen;
+  while (
+    suffixLen < maxSuffix &&
+    baseLines[baseLines.length - 1 - suffixLen] === targetLines[targetLines.length - 1 - suffixLen]
+  ) {
+    suffixLen++;
+  }
+
+  const baseStart = prefixLen;
+  const baseEnd = baseLines.length - suffixLen;
+  const n = baseEnd - baseStart;
+
+  const targetStart = prefixLen;
+  const targetEnd = targetLines.length - suffixLen;
+  const m = targetEnd - targetStart;
+
+  if (n === 0 && m === 0) return [];
+  if (n === 0) {
+    return [{ baseStart, baseCount: 0, lines: targetLines.slice(targetStart, targetEnd) }];
+  }
+  if (m === 0) {
+    return [{ baseStart, baseCount: n, lines: [] }];
+  }
+
+  const maxD = Math.min(n + m, MAX_DIFF_EDIT_DISTANCE);
+  const offset = maxD;
+  const v = new Int32Array(2 * maxD + 1);
+  const trace: Int32Array[] = [];
+  let workSteps = 0;
+  let dFound = -1;
+
+  for (let d = 0; d <= maxD; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x: number;
+      if (d === 0) {
+        x = 0;
+      } else if (k === -d || (k !== d && v[k - 1 + offset] < v[k + 1 + offset])) {
+        x = v[k + 1 + offset];
       } else {
-        matrix[i + 1][j + 1] = Math.max(matrix[i + 1][j], matrix[i][j + 1]);
+        x = v[k - 1 + offset] + 1;
+      }
+      let y = x - k;
+
+      while (x < n && y < m && baseLines[baseStart + x] === targetLines[targetStart + y]) {
+        x++;
+        y++;
+        workSteps++;
+        if (workSteps > MAX_DIFF_WORK) return null;
+      }
+
+      v[k + offset] = x;
+      workSteps++;
+      if (workSteps > MAX_DIFF_WORK) return null;
+
+      if (x === n && y === m) {
+        dFound = d;
+        break;
       }
     }
-  }
-  return matrix;
-}
 
-function diffLines(baseLines: string[], targetLines: string[]): DiffChunk[] {
-  const lcs = computeLcsTable(baseLines, targetLines);
-  let i = baseLines.length;
-  let j = targetLines.length;
+    if (dFound !== -1) break;
+
+    if (d < maxD) {
+      const snap = new Int32Array(d + 1);
+      for (let idx = 0, k = -d; k <= d; k += 2, idx++) {
+        snap[idx] = v[k + offset];
+      }
+      trace.push(snap);
+    }
+  }
+
+  if (dFound === -1) return null;
 
   type DiffOp = { type: "equal" | "delete" | "insert"; baseIdx: number; line: string };
   const ops: DiffOp[] = [];
+  let x = n;
+  let y = m;
 
-  while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && baseLines[i - 1] === targetLines[j - 1]) {
-      ops.push({ type: "equal", baseIdx: i - 1, line: baseLines[i - 1] });
-      i--;
-      j--;
-    } else if (j > 0 && (i === 0 || lcs[i][j - 1] >= lcs[i - 1][j])) {
-      ops.push({ type: "insert", baseIdx: i, line: targetLines[j - 1] });
-      j--;
-    } else if (i > 0 && (j === 0 || lcs[i][j - 1] < lcs[i - 1][j])) {
-      ops.push({ type: "delete", baseIdx: i - 1, line: baseLines[i - 1] });
-      i--;
+  for (let d = dFound; d >= 1; d--) {
+    const prevV = trace[d - 1];
+    const k = x - y;
+    const prevK =
+      k === -d || (k !== d && prevV[(k - 1 + d - 1) >> 1] < prevV[(k + 1 + d - 1) >> 1]) ? k + 1 : k - 1;
+    const prevX = prevV[(prevK + d - 1) >> 1];
+    const prevY = prevX - prevK;
+
+    while (x > prevX && y > prevY) {
+      ops.push({ type: "equal", baseIdx: baseStart + x - 1, line: baseLines[baseStart + x - 1] });
+      x--;
+      y--;
+    }
+
+    if (x === prevX) {
+      ops.push({ type: "insert", baseIdx: baseStart + x, line: targetLines[targetStart + y - 1] });
+      y--;
+    } else {
+      ops.push({ type: "delete", baseIdx: baseStart + x - 1, line: baseLines[baseStart + x - 1] });
+      x--;
     }
   }
+
+  while (x > 0 && y > 0) {
+    ops.push({ type: "equal", baseIdx: baseStart + x - 1, line: baseLines[baseStart + x - 1] });
+    x--;
+    y--;
+  }
+
   ops.reverse();
 
   const chunks: DiffChunk[] = [];
-  let currentBase = 0;
+  let currentBase = baseStart;
   let idx = 0;
 
   while (idx < ops.length) {
@@ -115,7 +199,14 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
   const remoteLines = remote.length === 0 ? [] : remote.split(/\r?\n/);
 
   const localChunks = diffLines(baseLines, localLines);
-  const remoteChunks = diffLines(baseLines, remoteLines);
+  const remoteChunks = localChunks === null ? null : diffLines(baseLines, remoteLines);
+  if (localChunks === null || remoteChunks === null) {
+    return {
+      success: false,
+      reason: "budget-exceeded",
+      conflicts: [{ base: baseLines, local: localLines, remote: remoteLines }],
+    };
+  }
 
   const mergedLines: string[] = [];
   const conflicts: MergeConflictHunk[] = [];
@@ -186,7 +277,7 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
       local: lChunk.lines,
       remote: rChunk.lines,
     });
-    return { success: false, conflicts };
+    return { success: false, reason: "conflict", conflicts };
   }
 
   while (baseCursor < baseLines.length) {

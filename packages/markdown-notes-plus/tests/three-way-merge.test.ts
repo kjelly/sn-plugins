@@ -147,3 +147,133 @@ test("ThreeWayMerge - merges adjacent non-overlapping edits symmetrically", () =
     assertEquals(result.text, "a\nL\nR\nc");
   }
 });
+
+test("ThreeWayMerge - merges 10,000-line documents with non-overlapping head/tail and scattered middle edits", () => {
+  const rows = Array.from({ length: 10_000 }, (_, i) => `row${i}`);
+  const base = rows.join("\n");
+
+  const headTail = threeWayMerge(base, `L\n${base}`, `${base}\nR`);
+  assertEquals(headTail.success, true);
+  assertEquals(headTail.text, `L\n${base}\nR`);
+
+  const localLines = [...rows];
+  const remoteLines = [...rows];
+  const expectedLines = [...rows];
+  for (const idx of [100, 2000, 4000]) {
+    localLines[idx] = `${rows[idx]} (local)`;
+    expectedLines[idx] = `${rows[idx]} (local)`;
+  }
+  for (const idx of [150, 2500, 4500]) {
+    remoteLines[idx] = `${rows[idx]} (remote)`;
+    expectedLines[idx] = `${rows[idx]} (remote)`;
+  }
+
+  const scattered = threeWayMerge(base, localLines.join("\n"), remoteLines.join("\n"));
+  assertEquals(scattered.success, true);
+  assertEquals(scattered.text, expectedLines.join("\n"));
+});
+
+test("ThreeWayMerge - detects overlapping conflict inside long document with shared prefix and suffix", () => {
+  const rows = Array.from({ length: 10_000 }, (_, i) => `row${i}`);
+  const localLines = [...rows];
+  const remoteLines = [...rows];
+
+  localLines.splice(5000, 2, "local-a");
+  remoteLines.splice(5001, 1, "remote-b");
+
+  const result = threeWayMerge(rows.join("\n"), localLines.join("\n"), remoteLines.join("\n"));
+  assertEquals(result.success, false);
+  assertEquals(result.reason, "conflict");
+  assertEquals(result.text, undefined);
+  assertEquals(result.conflicts?.length, 1);
+  assertEquals(result.conflicts?.[0]?.base, ["row5000", "row5001"]);
+});
+
+test("ThreeWayMerge - handles duplicate lines accurately for non-overlapping, conflicting, and blank-line edits", () => {
+  const dupBase = ["- [ ] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n");
+  const dupLocal = ["- [x] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n");
+  const dupRemote = ["- [ ] item", "sep", "- [ ] item", "sep", "- [x] item"].join("\n");
+  const nonOverlapping = threeWayMerge(dupBase, dupLocal, dupRemote);
+  assertEquals(nonOverlapping.success, true);
+  assertEquals(nonOverlapping.text, ["- [x] item", "sep", "- [ ] item", "sep", "- [x] item"].join("\n"));
+
+  const dupConflict = threeWayMerge(
+    dupBase,
+    ["- [x] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n"),
+    ["- [~] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n"),
+  );
+  assertEquals(dupConflict.success, false);
+  assertEquals(dupConflict.reason, "conflict");
+  assertEquals(dupConflict.conflicts?.[0]?.base, ["- [ ] item"]);
+
+  const blankBase = "a\n\nb\n\nc";
+  const blankLocal = "a\n\n\nb\n\nc";
+  const blankRemote = "a\n\nb\nc";
+  const blankMerged = threeWayMerge(blankBase, blankLocal, blankRemote);
+  assertEquals(blankMerged.success, true);
+  assertEquals(blankMerged.text, "a\n\n\nb\nc");
+});
+
+test("ThreeWayMerge - preserves LF, CRLF, mixed line endings, trailing newlines, and empty base semantics", () => {
+  // LF preserved
+  const lf = threeWayMerge("a\nb\nc\n", "a1\nb\nc\n", "a\nb\nc1\n");
+  assertEquals(lf.success, true);
+  assertEquals(lf.text, "a1\nb\nc1\n");
+
+  // CRLF preserved
+  const crlf = threeWayMerge("a\r\nb\r\nc\r\n", "L\r\na\r\nb\r\nc\r\n", "a\r\nb\r\nc\r\nR\r\n");
+  assertEquals(crlf.success, true);
+  assertEquals(crlf.text, "L\r\na\r\nb\r\nc\r\nR\r\n");
+
+  // Mixed LF / CRLF merges non-overlapping edits cleanly without false conflicts using CRLF
+  const mixed = threeWayMerge("a\nb\nc", "a1\nb\nc", "a\r\nb\r\nc1");
+  assertEquals(mixed.success, true);
+  assertEquals(mixed.text, "a1\r\nb\r\nc1");
+
+  // Trailing newline vs no trailing newline
+  const noTrailing = threeWayMerge("a\nb\nc", "a1\nb\nc", "a\nb\nc1");
+  assertEquals(noTrailing.success, true);
+  assertEquals(noTrailing.text, "a1\nb\nc1");
+
+  const trailingAddedOnRemote = threeWayMerge("a\nb", "a1\nb", "a\nb\n");
+  assertEquals(trailingAddedOnRemote.success, true);
+  assertEquals(trailingAddedOnRemote.text, "a1\nb\n");
+
+  // Empty base with non-empty local/remote
+  const emptyBaseSame = threeWayMerge("", "same\nline", "same\nline");
+  assertEquals(emptyBaseSame.success, true);
+  assertEquals(emptyBaseSame.text, "same\nline");
+
+  const emptyBaseConflict = threeWayMerge("", "local\nline", "remote\nline");
+  assertEquals(emptyBaseConflict.success, false);
+  assertEquals(emptyBaseConflict.reason, "conflict");
+});
+
+test("ThreeWayMerge - returns budget-exceeded with both sides preserved when diff budget is exceeded", () => {
+  const baseLines = Array.from({ length: 1600 }, (_, i) => `base-${i}`);
+  const rewrittenLines = Array.from({ length: 1600 }, (_, i) => `rewritten-${i}`);
+  const smallEditLines = [...baseLines];
+  smallEditLines[1599] = "small-edit-tail";
+
+  const base = baseLines.join("\n");
+  const rewritten = rewrittenLines.join("\n");
+  const smallEdit = smallEditLines.join("\n");
+
+  const localExceeds = threeWayMerge(base, rewritten, smallEdit);
+  assertEquals(localExceeds.success, false);
+  assertEquals(localExceeds.reason, "budget-exceeded");
+  assertEquals(localExceeds.text, undefined);
+  assertEquals(localExceeds.conflicts?.length, 1);
+  assertEquals(localExceeds.conflicts?.[0]?.base.length, 1600);
+  assertEquals(localExceeds.conflicts?.[0]?.local, rewrittenLines);
+  assertEquals(localExceeds.conflicts?.[0]?.remote, smallEditLines);
+
+  const remoteExceeds = threeWayMerge(base, smallEdit, rewritten);
+  assertEquals(remoteExceeds.success, false);
+  assertEquals(remoteExceeds.reason, "budget-exceeded");
+  assertEquals(remoteExceeds.text, undefined);
+  assertEquals(remoteExceeds.conflicts?.length, 1);
+  assertEquals(remoteExceeds.conflicts?.[0]?.base.length, 1600);
+  assertEquals(remoteExceeds.conflicts?.[0]?.local, smallEditLines);
+  assertEquals(remoteExceeds.conflicts?.[0]?.remote, rewrittenLines);
+});
