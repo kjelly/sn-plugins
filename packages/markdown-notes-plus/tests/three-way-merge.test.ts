@@ -235,6 +235,15 @@ test("ThreeWayMerge - merges the separators of each line of an equal-length repl
   assertSymmetricMerge("a\nb\nc\n", "a\nb\r\nc\n", "A\nB\nC\n", "A\nB\r\nC\n");
 });
 
+test("ThreeWayMerge - merges the same text change of both sides with a separator change of one side", () => {
+  assertSymmetricMerge("- [ ] task\nnext\n", "- [x] task\nnext\n", "- [x] task\r\nnext\r\n", "- [x] task\r\nnext\r\n");
+  assertSymmetricMerge("a\nb\n", "A\nb\n", "A\r\nb\n", "A\r\nb\n");
+  // Identical changes including the separator
+  assertSymmetricMerge("a\nb\n", "A\r\nb\n", "A\r\nb\n", "A\r\nb\n");
+  // The same inserted text with different separators has no base separator to decide by
+  assertSymmetricConflict("a\nb\n", "a\nX\nb\n", "a\nX\r\nb\n", []);
+});
+
 test("ThreeWayMerge - merges deleting the last line with its preceding separator and a text edit of the retained line", () => {
   assertSymmetricMerge("a\nb", "a", "A\nb", "A");
   assertSymmetricMerge("a\r\nb", "a", "A\r\nb", "A");

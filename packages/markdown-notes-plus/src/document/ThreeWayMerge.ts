@@ -257,9 +257,22 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
     if (
       lChunk.baseStart === rChunk.baseStart &&
       lChunk.baseCount === rChunk.baseCount &&
-      arraysEqual(lChunk.lines, rChunk.lines)
+      arraysEqual(lChunk.lines.map(stripLineEnding), rChunk.lines.map(stripLineEnding))
     ) {
-      applyChunk(lChunk, true);
+      // The same text on both sides: reconcile each line's separators against the base line at the same offset.
+      const lines: string[] = [];
+      for (let k = 0; k < lChunk.lines.length; k++) {
+        const own = lineEnding(lChunk.lines[k]);
+        const other = lineEnding(rChunk.lines[k]);
+        const baseLine = k < lChunk.baseCount ? base.lines[lChunk.baseStart + k] : undefined;
+        const baseSeparator = baseLine === undefined ? undefined : lineEnding(baseLine);
+        if (own !== other && own !== baseSeparator && other !== baseSeparator) {
+          return { success: false, conflicts: [{ base: base.texts.slice(lChunk.baseStart, lEnd), local: lChunk.lines.map(stripLineEnding), remote: rChunk.lines.map(stripLineEnding) }] };
+        }
+        const separator = own === baseSeparator ? other : own;
+        lines.push(stripLineEnding(lChunk.lines[k]) + separator);
+      }
+      applyChunk({ ...lChunk, lines }, true);
       lIdx++;
       rIdx++;
       continue;
