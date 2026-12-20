@@ -78,6 +78,10 @@ test("unsupported syntax outside the first window skips Milkdown creation", asyn
 
   await expect(editor.sourcePane).toBeVisible();
   await expect(editor.writingEditor).toHaveCount(0);
+  const line = source.split("\n").length - 1;
+  await editor.frame.getByRole("button", { name: `前往第 ${line} 行` }).click();
+  await expect(editor.sourceEditor).toBeFocused();
+  await expect(editor.sourceEditor).toContainText("<div>Source-only HTML</div>");
   expect(await host.getLatestSavedText()).toBeUndefined();
   const frame = page.frames().find((candidate) => candidate.url().includes("/index.html"));
   expect(frame).toBeDefined();
@@ -89,4 +93,26 @@ test("unsupported syntax outside the first window skips Milkdown creation", asyn
   });
   expect(marks).toContain("writing_preflight_end");
   expect(marks).not.toContain("milkdown_create_start");
+});
+
+test("large notes preview safe changes across all sections without rewriting code", async ({ page }) => {
+  const host = new MockHost(page, 120_000);
+  const editor = new EditorPage(page);
+  const first = "+ [ ] parent\n  + child\n    + nested\n";
+  const literal = "```md\n+ [ ] literal\nhttps://code.test\n```\n";
+  const sections = Array.from({ length: 16 }, (_, index) => `## Section ${index}\n\n${"word ".repeat(1800)}end\n`);
+  const source = [first, literal, ...sections, "https://example.test/path\n"].join("\n");
+  const expected = source.replace(first, first.replaceAll("+", "-")).replace("https://example.test/path", "[https://example.test/path](https://example.test/path)");
+  await host.goto(source, "writing-window-normalization", false);
+  const dialog = editor.frame.getByRole("dialog", { name: "Writing normalization required" });
+  await expect(dialog).toBeVisible({ timeout: 15000 });
+  await expect(dialog.getByLabel("Normalized Markdown preview")).toHaveText(expected, { useInnerText: false });
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(editor.sourcePane).toBeVisible();
+  expect(await host.getLatestSavedText()).toBeUndefined();
+  await editor.switchMode("Writing");
+  await dialog.getByRole("button", { name: "套用並進入 Writing" }).click();
+  await expect(editor.writingEditor).toBeEditable();
+  await expect(editor.writingPane.getByRole("combobox", { name: "Editing section" })).toBeVisible();
+  await expect.poll(() => host.getLatestSavedText()).toBe(expected);
 });

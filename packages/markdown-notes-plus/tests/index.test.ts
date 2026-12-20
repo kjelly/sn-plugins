@@ -696,7 +696,7 @@ test("Writing lifecycle distinguishes initial and mutation losslessness reasons"
   assertEquals(assessWritingRoundTrip("+ unsafe bullet", "+ unsafe bullet"), {
     kind: "unsupported",
     editable: false,
-    reason: "plus bullets are not supported in Writing mode; use Source mode.",
+    reason: "Writing codec proof is unavailable; use Source mode.",
   });
   assertEquals(assessWritingMutation("plain", "plain\n+ unsafe bullet"), {
     kind: "unsupported",
@@ -715,6 +715,24 @@ test("Writing normalization rejects unsupported extensions outside fenced code",
     assertEquals(scanWritingNormalization(source).unsupportedReason, reason);
   }
   assertEquals(scanWritingNormalization("```text\n:::literal\n```\n").unsupportedReason, undefined);
+});
+
+test("Writing points to manual fixes in Source coordinates and skips literal syntax", () => {
+  const prefix = ["😀", "`<div>code</div>`", "", "```md", "+ [ ] literal", "<a>code</a>", "```", "Use `<div>`", ""].join("\r\n");
+  for (const [line, expected] of [
+    ["<div>content</div>", "HTML"],
+    ["[link][ref]", "行內連結"],
+    ["[^note]: text", "註腳"],
+    [":::note", "一般段落"],
+    ["~~~~ts", "~~~~"],
+  ]) {
+    const scan = scanWritingNormalization(prefix + line + "\r\n");
+    assert(scan.unsupportedReason);
+    assertEquals(scan.issue?.line, 9);
+    assert(scan.issue?.suggestion.includes(expected));
+    assertEquals(scan.issue?.from, prefix.replaceAll("\r\n", "\n").length);
+    assertEquals(scan.issue?.to, prefix.replaceAll("\r\n", "\n").length + line.length);
+  }
 });
 
 test("Writing normalization leaves inline code and escaped syntax literal", () => {

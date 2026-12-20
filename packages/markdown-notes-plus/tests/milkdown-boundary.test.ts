@@ -182,10 +182,15 @@ function testWritingEditorPresetLifecycle(): void {
 
 {
   const { parse, serialize } = createWritingEnvironment(writingCommonmark, true);
-  for (const bare of ["https://bare.example/path", "https://x.test/a]b", "https://x.test/a(b)"]) {
+  for (const bare of ["https://bare.example/path", "http://example.test/path?q=one&n=2", "https://x.test/a]b", "https://x.test/a(b)"]) {
     const bareSerialized = serialize(parse(bare));
     const codec = { parse, serialize };
-    assert.equal(assessWritingRoundTrip(bare, bareSerialized, codec).kind, "unsupported", "bare URL must remain Source-only until its link syntax is explicitly normalized");
+    const proposal = assessWritingRoundTrip(bare, bareSerialized, codec);
+    assert.equal(proposal.kind, "normalizable", JSON.stringify({ bare, bareSerialized, proposal }));
+    assert.equal(proposal.proofSource, bare);
+    assert.equal(proposal.normalizedMarkdown, bareSerialized);
+    assert.equal(proposal.editable, false);
+    assert(proposal.changes.some(({ category }) => category === "bare-url"));
 
     const normalized = normalizeBareUrls(bare).markdown;
     const parsed = parse(normalized);
@@ -199,6 +204,13 @@ function testWritingEditorPresetLifecycle(): void {
     assert.equal(assessWritingRoundTrip(normalizedCanonical, normalizedSerialized, codec).kind, "lossless", "normalized URL must pass the exact proof");
     assert.equal(assessWritingMutation(normalizedCanonical, normalizedCanonical, "user").editable, true, "normalized URL must not immediately fall back after canonical handoff");
   }
+
+  const mixed = "See https://one.test and http://two.test. `https://code.test` [label](https://three.test)\n";
+  const proposal = assessWritingRoundTrip(mixed, serialize(parse(mixed)), { parse, serialize });
+  assert.equal(proposal.kind, "normalizable");
+  assert.deepEqual(proposal.changes, [{ category: "bare-url", count: 2 }]);
+  assert.equal(proposal.normalizedMarkdown, normalizeBareUrls(mixed).markdown);
+  assert.equal(assessWritingRoundTrip(mixed, proposal.normalizedMarkdown.replace("one.test", "other.test"), { parse, serialize }).kind, "unsupported");
 }
 
 testWritingEditorPresetLifecycle();
@@ -207,6 +219,29 @@ testWritingEditorPresetLifecycle();
   const nestedLists = "- Process\n  - Focus\n    - Rehearse\n      - Pressure\n        - Execute\n";
   assert.equal(isWritingLexicallySafe(nestedLists), true, "valid deeply nested lists must remain editable in Writing mode");
   assert.equal(isWritingLexicallySafe("    - code-like content\n"), false, "a root-level four-space list marker remains protected as indented code");
+}
+
+{
+  const codec = createWritingEnvironment(writingCommonmark, true);
+  for (const source of [
+    "+ item\n",
+    "+ [ ] 待辦\n+ [x] 完成\n",
+    "+ parent\n  + child\n    + grandchild\n",
+    "* parent\n  * child\n    * grandchild\n",
+  ]) {
+    const serialized = codec.serialize(codec.parse(source));
+    const result = assessWritingRoundTrip(source, serialized, codec);
+    assert.equal(result.kind, "normalizable", JSON.stringify({ source, serialized, result }));
+    assert.equal(result.editable, false);
+    assert.equal(result.proofSource, source);
+    assert.equal(result.normalizedMarkdown, source.replace(/^( *)[+*] /gm, "$1- "));
+    assert.equal(assessWritingRoundTrip(serialized, serialized, codec).kind, "lossless");
+  }
+
+  const separateLists = "+ first\n- second\n";
+  const merged = "- first\n- second\n";
+  assert.equal(assessWritingRoundTrip(separateLists, merged, codec).kind, "unsupported", "must not merge distinct lists");
+  assert.equal(scanWritingNormalization("    + literal\n").markdown, "    + literal\n");
 }
 
 {
@@ -236,11 +271,9 @@ testWritingEditorPresetLifecycle();
 
   const fencedThenList = `${fencedLiteral}+ outside\n`;
   assert.equal(isWritingLexicallySafe(fencedThenList), false, "a plus list after the closing fence must remain protected");
-  assert.equal(
-    assessWritingRoundTrip(fencedThenList, serialize(parse(fencedThenList)), { parse, serialize }).reason,
-    "plus bullets are not supported in Writing mode; use Source mode.",
-    "a plus list after the closing fence must retain the Source-only reason",
-  );
+  const result = assessWritingRoundTrip(fencedThenList, serialize(parse(fencedThenList)), { parse, serialize });
+  assert.equal(result.kind, "normalizable");
+  assert.equal(result.normalizedMarkdown, `${fencedLiteral}\n- outside\n`);
 
   const unclosedFence = "```text\n+ literal\n";
   assert.equal(assessWritingRoundTrip(unclosedFence, serialize(parse(unclosedFence)), { parse, serialize }).kind, "unsupported", "an unclosed fence must remain Source-only");
@@ -249,11 +282,7 @@ testWritingEditorPresetLifecycle();
   const crlfInsideScan = scanWritingNormalization(crlfFenced);
   assert.equal(crlfInsideScan.unsupportedReason, undefined, "CRLF fenced plus text must not be mistaken for a plus list after an astral prefix");
   const crlfOutside = `${crlfFenced}+ outside\r\n`;
-  assert.equal(
-    scanWritingNormalization(crlfOutside).unsupportedReason,
-    "plus bullets are not supported in Writing mode; use Source mode.",
-    "a CRLF plus list after the closing fence must retain the Source-only reason",
-  );
+  assert.equal(scanWritingNormalization(crlfOutside).markdown, crlfFenced.replaceAll("\r\n", "\n") + "- outside\n");
 }
 
 {

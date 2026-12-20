@@ -1,3 +1,4 @@
+import { scanWritingNormalization } from "../markdown/writingNormalization.ts";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { DocumentState, DocumentTransition } from "../document/CanonicalDocument";
 import type { EditorRuntime } from "../standardnotes/EditorRuntime.ts";
@@ -120,6 +121,20 @@ const LazyReviewPanel = React.lazy(async () => {
 
 type MindMapScope = "entire-note" | "current-section";
 
+function WritingSourceHelp({ source, reason, onJump }: {
+  source: string;
+  reason: string;
+  onJump: (from: number, to: number) => void;
+}) {
+  const { issue } = scanWritingNormalization(source);
+  return <aside className="writing-source-help" aria-label="Writing 切換說明">
+    {issue ? <>
+      <button type="button" onClick={() => onJump(issue.from, issue.to)}>前往第 {issue.line} 行</button>
+      <span>需要手動修改。{issue.suggestion}</span>
+    </> : <span>無法確認轉換後能保留原文。{reason} 請檢查特殊語法與縮排，或繼續在 Source 編輯。</span>}
+  </aside>;
+}
+
 function WritingNormalizationDialog({
   capability,
   onApply,
@@ -131,7 +146,10 @@ function WritingNormalizationDialog({
   onSource: () => void;
   onCancel: () => void;
 }) {
-  const summary = capability.changes.map((change) => `${change.category}: ${change.count}`).join(", ");
+  const summary = capability.changes.map((change) => change.category === "bare-url"
+    ? `將 ${change.count} 個純網址轉成 Markdown 連結`
+    : change.category === "bullet" ? `將 ${change.count} 個清單符號改為 -`
+    : `${change.category}: ${change.count}`).join(", ");
   return <div className="writing-normalization-backdrop">
     <div
       className="writing-normalization-dialog"
@@ -146,7 +164,7 @@ function WritingNormalizationDialog({
       }}
     >
       <h2>Writing 需要正規化格式</h2>
-      <p>這份 Markdown 需要整理格式後才能使用 Writing mode。正規化可能會統一清單符號、換行格式、空白行，以及支援的 GFM 區塊格式。</p>
+      <p>以下格式差異可自動修復。請先確認預覽，只有套用後才會修改原文。</p>
       <p>發現的格式差異：{summary || "格式差異"}</p>
       <pre aria-label="Normalized Markdown preview">{capability.normalizedMarkdown}</pre>
       <div className="writing-normalization-actions">
@@ -573,6 +591,9 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     } else if (result.kind !== "normalizable") {
       setWritingNormalizationPrompt(false);
     }
+    if (result.kind === "normalizable" && mode === "source" && admission.intent.actor === "user" && admission.intent.pendingWriting) {
+      setWritingNormalizationPrompt(true);
+    }
     const outcome = observeWritingCapability(writingEnableAttemptRef.current, {
       editable: result.editable,
       proofSource: source,
@@ -933,7 +954,13 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
             : result.reason);
           appLifecycle.preserveWritingFallback(markdown);
         }} /></React.Suspense> : <pre className="writing-loading-preview" aria-label="Waiting for note context" />}</ErrorBoundary></section>
-        {mode === "source" ? <section className="source-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Source tools" onWheel={handleToolbarWheel}>{renderToolbarLead()}<button type="button" onClick={requestSourceSearch}>Search / Replace</button><button type="button" disabled={snapshot.locked || !sourceEditorReady} onMouseDown={(e) => e.preventDefault()} onClick={() => setTemplateModalOpen(true)} title="Templates & Snippets Manager">Templates</button><PaletteButton onOpen={openPalette} />{renderStatusInfo(writingVisible)}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading source editor…</div>}><LazySourceEditor ref={sourceEditorRef} value={sourceFallbackText ?? snapshot.text} resetGeneration={snapshot.resetGeneration} readOnly={snapshot.locked} onChange={editSource} onReady={handleSourceReady} onSelection={selectSourceSection} /></React.Suspense></ErrorBoundary></section> : null}
+        {mode === "source" ? <section className="source-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Source tools" onWheel={handleToolbarWheel}>{renderToolbarLead()}<button type="button" onClick={requestSourceSearch}>Search / Replace</button><button type="button" disabled={snapshot.locked || !sourceEditorReady} onMouseDown={(e) => e.preventDefault()} onClick={() => setTemplateModalOpen(true)} title="Templates & Snippets Manager">Templates</button><PaletteButton onOpen={openPalette} />{renderStatusInfo(writingVisible)}</div>
+          {writingCapability.kind === "unsupported" && sourceFallbackText === undefined && <WritingSourceHelp
+            source={snapshot.text}
+            reason={writingCapability.reason}
+            onJump={(from, to) => sourceEditorRef.current?.focusRange(from, to)}
+          />}
+          <ErrorBoundary><React.Suspense fallback={<div className="loading">Loading source editor…</div>}><LazySourceEditor ref={sourceEditorRef} value={sourceFallbackText ?? snapshot.text} resetGeneration={snapshot.resetGeneration} readOnly={snapshot.locked} onChange={editSource} onReady={handleSourceReady} onSelection={selectSourceSection} /></React.Suspense></ErrorBoundary></section> : null}
         {mode === "split" || mode === "mindmap" ? <section className="map-pane pane"><div className={`pane-toolbar ${mode === "mindmap" ? "app-toolbar" : ""}`} role="toolbar" aria-label="Mindmap tools" onWheel={handleToolbarWheel}>{mode === "mindmap" ? <>{renderToolbarLead()}<PaletteButton onOpen={openPalette} /></> : null}<label>Tasks <select value={filter} onChange={(event) => setFilter(event.target.value as MindMapFilter)}><option value="all">All</option><option value="open">Open only</option><option value="hide">Hide tasks</option></select></label><label>Scope <select value={mindMapScope} onChange={(event) => setMindMapScope(event.target.value as MindMapScope)} disabled={!currentSection && mindMapScope === "current-section"}><option value="entire-note">Entire note</option><option value="current-section" disabled={!currentSection}>Current section</option></select></label><span className="map-controls">Pan · Zoom · Fit on refresh</span>{mode === "mindmap" ? renderStatusInfo(writingVisible) : null}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading mind map…</div>}><LazyMindMapView markdown={mapMarkdown} readOnly={snapshot.locked} onToggleTask={toggleMindmapTask} deadlineDay={todayKey} /></React.Suspense></ErrorBoundary></section> : null}
         {mode === "kanban" ? <section className="kanban-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Kanban tools" onWheel={handleToolbarWheel}>{renderToolbarLead()}<PaletteButton onOpen={openPalette} />{renderStatusInfo(writingVisible)}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading kanban…</div>}><LazyKanbanView markdown={snapshot.text} analysis={analysis} token={canonical.token} locked={snapshot.locked} fallback={appLifecycle.hasFallback} conflicted={snapshot.pendingRemote !== undefined} onMove={handleMoveKanbanCard} /></React.Suspense></ErrorBoundary></section> : null}
         {mode === "flashcards" ? <section className="flashcard-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Flashcard tools" onWheel={handleToolbarWheel}>{renderToolbarLead(false)}<PaletteButton onOpen={openPalette} />{renderStatusInfo(false)}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading flashcards…</div>}><LazyFlashcardView markdown={snapshot.text} analysis={analysis} documentIdentity={{ instanceId: canonical.token.instanceId, revision: canonical.token.revision, generation: snapshot.resetGeneration }} /></React.Suspense></ErrorBoundary></section> : null}

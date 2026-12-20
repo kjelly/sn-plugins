@@ -12,6 +12,7 @@ export const WRITING_CODEC_OPTIONS = {
 export type WritingNormalizationCategory =
   | "line-ending"
   | "bullet"
+  | "bare-url"
   | "blank-line"
   | "trailing-space"
   | "final-newline"
@@ -32,6 +33,8 @@ export type WritingNormalizationScan = {
   markdown: string;
   changes: WritingNormalizationChange[];
   unsupportedReason?: string;
+  /** First actionable problem, with LF-based UTF-16 offsets for CodeMirror. */
+  issue?: { line: number; from: number; to: number; suggestion: string };
 };
 
 type LineToken = { start: number; text: string; newline: string };
@@ -106,11 +109,6 @@ function isUnknownExtension(line: string): boolean {
   return /^ {0,3}:{3,}/.test(line) || /^ {0,3}\[\^[^\]]+\](?::|\s)/.test(line) || /(^|\s)\?\?[^?]+\?\?(?=\s|$)/.test(line);
 }
 
-function listMarker(line: string): { marker: string; prefixLength: number } | undefined {
-  const match = line.match(/^( {0,3})([*+-])([ \t]+)/);
-  return match ? { marker: match[2], prefixLength: match[1].length } : undefined;
-}
-
 function isAtxHeading(line: string): boolean {
   return /^ {0,3}#{1,6}(?:[ \t]+|$)/.test(line);
 }
@@ -145,18 +143,29 @@ export function scanWritingNormalization(markdown: string): WritingNormalization
   if (cached) return cached;
 
   const sourceLines = tokenizeLines(markdown);
-  const structure = scanMarkdownStructure(markdown);
+  const structure = scanMarkdownStructure(markdown.replace(/\r(?!\n)/g, "\n"));
   const changes = new Map<WritingNormalizationCategory, number>();
   const lines: NormalizedLine[] = [];
+  let sourceOffset = 0;
   for (let index = 0; index < sourceLines.length; index += 1) {
     const sourceLine = sourceLines[index];
     const line = sourceLine.text;
     const opaque = isInOpaqueFencedRange(sourceLine.start, structure.opaqueFencedRanges);
+    const from = sourceOffset;
+    sourceOffset += line.length + 1;
+    const blocked = (unsupportedReason: string, suggestion: string) => setScanCache(markdown, {
+      markdown, changes: [], unsupportedReason,
+      issue: { line: index + 1, from, to: from + line.length, suggestion },
+    });
+    if (structure.unclosedFence?.from === sourceLine.start) {
+      return blocked("Unclosed code fence; use Source mode.", `程式碼區塊尚未結束。請在區塊末尾另起一行補上 ${structure.unclosedFence.delimiter}。`);
+    }
     if (!opaque) {
       const syntax = syntaxOutsideInlineCode(line);
-      if (isRawHtml(syntax)) return setScanCache(markdown, { markdown, changes: [], unsupportedReason: unsupportedScanReason(unsupported.html) });
-      if (isReferenceSyntax(syntax)) return setScanCache(markdown, { markdown, changes: [], unsupportedReason: unsupportedScanReason(unsupported.reference) });
-      if (isUnknownExtension(syntax)) return setScanCache(markdown, { markdown, changes: [], unsupportedReason: unsupportedScanReason(unsupported.unknown) });
+      if (isRawHtml(syntax)) return blocked(unsupportedScanReason(unsupported.html), "Writing 不支援原始 HTML。請改用 Markdown，或用反引號包住要顯示的 HTML 範例。");
+      if (/^ {0,3}\[\^[^\]]+\]:/.test(syntax)) return blocked(unsupportedScanReason(unsupported.reference), "Writing 不支援註腳定義。請把註腳內容移至正文，並更新對應的註腳標記。");
+      if (isReferenceSyntax(syntax)) return blocked(unsupportedScanReason(unsupported.reference), "Writing 不支援參照式連結。請改用行內連結 [文字](網址)，再移除未使用的定義。");
+      if (isUnknownExtension(syntax)) return blocked(unsupportedScanReason(unsupported.unknown), "Writing 不支援此擴充語法。請改用一般段落，或將範例放入程式碼區塊。");
     }
 
     // Tables and fenced code blocks are first-class GFM nodes in the Writing
@@ -165,14 +174,10 @@ export function scanWritingNormalization(markdown: string): WritingNormalization
     // normalized result.
 
     let normalized = line;
-    if (!opaque) {
-      const marker = listMarker(normalized);
-      if (marker?.marker === "*") {
-        normalized = `${normalized.slice(0, marker.prefixLength)}-${normalized.slice(marker.prefixLength + 1)}`;
-        addChange(changes, "bullet");
-      } else if (marker?.marker === "+") {
-        return setScanCache(markdown, { markdown, changes: [], unsupportedReason: unsupportedScanReason("plus bullets") });
-      }
+    // The structure scanner distinguishes deeply nested items from indented code.
+    if (!opaque && structure.taskEligible[index]) {
+      normalized = line.replace(/^( *)[+*](?=[ \t])/, "$1-");
+      if (normalized !== line) addChange(changes, "bullet");
     }
     if (!opaque && normalized.endsWith(" ") && !normalized.endsWith("  ") && !normalized.endsWith("\\ ")) {
       normalized = normalized.slice(0, -1);

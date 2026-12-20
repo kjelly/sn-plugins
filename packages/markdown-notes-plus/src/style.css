@@ -159,6 +159,17 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .pane-toolbar::-webkit-scrollbar { display: none; }
 .pane-toolbar button { min-height: 26px; padding: 1px 7px; font-size: 0.82rem; flex-shrink: 0; white-space: nowrap; }
 .pane-toolbar span { flex-shrink: 0; white-space: nowrap; }
+.writing-source-help {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  padding: .5rem .75rem;
+  border-bottom: 1px solid var(--editor-border);
+  font-size: .875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.writing-source-help button { flex: none; }
 .status-and-sidebar { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; white-space: nowrap; }
 .current-section { color: var(--editor-muted); font-size: .8rem; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 .current-section:empty { display: none; }

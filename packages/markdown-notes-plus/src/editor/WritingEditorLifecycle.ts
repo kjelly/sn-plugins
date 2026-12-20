@@ -1,3 +1,4 @@
+import { normalizeBareUrls } from "../document/normalizeBareUrls.ts";
 import type { WritingCommandName } from "./WritingCommandPlan.ts";
 import type { Transaction } from "@milkdown/prose/state";
 import type { Node as ProseNode } from "@milkdown/prose/model";
@@ -283,7 +284,7 @@ export function preservesWritingStructuralContext(context: WritingStructuralCont
 
 /** Prove that the initial document survived Milkdown's actual serializer. */
 export function assessWritingRoundTrip(source: string, serialized: string, codec?: WritingCodec): WritingRoundTripResult {
-  const scan = scanWritingNormalization(source);
+  let scan = scanWritingNormalization(source);
   if (scan.unsupportedReason) return unsupportedCapability(scan.unsupportedReason);
   if (!codec) return unsupportedCapability("Writing codec proof is unavailable; use Source mode.");
   // The live codec can preserve Writing's intentional empty paragraphs even
@@ -293,6 +294,19 @@ export function assessWritingRoundTrip(source: string, serialized: string, codec
   if (source === serialized && onlyBlankSpacing) {
     if (!isWritingLexicallySafe(source)) return unsupportedCapability("Writing cannot prove this Markdown is lossless; use Source mode.");
     return losslessCapability();
+  }
+  // Only propose GFM-confirmed literal URLs. Keep the original source for
+  // the live document comparison and the user's confirmation below.
+  if (source !== serialized && /https?:\/\//i.test(source) && withoutBlankLines(serialized) !== withoutBlankLines(scan.markdown)) {
+    const links = normalizeBareUrls(source);
+    if (links.changeSet) {
+      const linked = scanWritingNormalization(links.markdown);
+      if (linked.unsupportedReason) return unsupportedCapability(linked.unsupportedReason);
+      scan = {
+        markdown: linked.markdown,
+        changes: [...linked.changes, { category: "bare-url", count: links.changeSet.changes.length }],
+      };
+    }
   }
   if (scan.changes.length === 0) {
     const sourceBody = stripTerminalLineEndings(source);
