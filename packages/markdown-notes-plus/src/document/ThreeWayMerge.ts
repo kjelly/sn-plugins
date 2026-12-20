@@ -214,23 +214,19 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
     }
     // The final separator is no line of its own: a change that removes it stands on the last real line it replaced.
     const replaced = chunk.baseCount > 0 && base.lines[chunk.baseStart + chunk.baseCount - 1] === "" ? chunk.baseCount - 1 : chunk.baseCount;
-    const last = chunk.lines.length - 1;
-    // A replacement with as many lines as it replaced maps each line to the base line at the same offset; otherwise only its last line stands on the last base line it replaced.
-    const sameCount = replaced > 0 && chunk.lines.filter((line) => line !== "").length === replaced;
-    for (let k = 0; k <= last; k++) {
+    const count = chunk.lines.filter((line) => line !== "").length;
+    if (chunk.lines.length > count) trailing = true;
+    // Each replacement line stands on the base line at its own offset, or on the last replaced one when it runs past them. The last line always stands on the last replaced line.
+    for (let k = 0; k < count; k++) {
       const line = chunk.lines[k];
-      if (line === "") {
-        trailing = true;
+      if (replaced === 0) {
+        emit(line, -1);
         continue;
       }
-      if (!sameCount && (k < last || replaced === 0)) {
-        emit(line, -1);
-      } else {
-        const index = chunk.baseStart + (sameCount ? k : replaced - 1);
-        const own = lineEnding(line);
-        const kept = (isLocal ? remoteDiff : localDiff).endings[index];
-        emit(line, index, isLocal ? own : kept, isLocal ? kept : own, isLocal ? "local" : "remote");
-      }
+      const index = chunk.baseStart + (k === count - 1 ? replaced - 1 : Math.min(k, replaced - 1));
+      const own = lineEnding(line);
+      const kept = (isLocal ? remoteDiff : localDiff).endings[index];
+      emit(line, index, isLocal ? own : kept, isLocal ? kept : own, isLocal ? "local" : "remote");
     }
     baseCursor = chunk.baseStart + chunk.baseCount;
   };
