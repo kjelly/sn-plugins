@@ -32,7 +32,12 @@ import {
 } from "../src/markdown/analysis.ts";
 import { groupTasksByHeading } from "../src/tasks/TaskIndex.ts";
 import { createTextChangeSet, mapTextPosition } from "../src/document/PositionMap.ts";
-import { CanonicalDocument, type DocumentState } from "../src/document/CanonicalDocument.ts";
+import {
+  CanonicalDocument,
+  MAX_HISTORY_CHARS,
+  MAX_HISTORY_ENTRIES,
+  type DocumentState,
+} from "../src/document/CanonicalDocument.ts";
 import { reconcileSectionAnchor } from "../src/document/SectionAnchor.ts";
 import { assessWritingMutation, assessWritingRoundTrip, WritingEditorChangeGate } from "../src/editor/WritingEditorLifecycle.ts";
 import { EditorKitLifecycle } from "../src/standardnotes/EditorKitLifecycle.ts";
@@ -1334,4 +1339,140 @@ test("CanonicalDocument - genuine conflict received while locked stays conflicte
   assertEquals(doc.text, "R1\nb");
   assertEquals(doc.pendingRemote, undefined);
   assertEquals(doc.dirty, false);
+});
+
+test("CanonicalDocument - enforces MAX_HISTORY_ENTRIES by evicting oldest entries (issue #6)", () => {
+  const initial = "# Title\n";
+  const doc = new CanonicalDocument(initial);
+  const snapshots: string[] = [initial];
+  const totalEdits = MAX_HISTORY_ENTRIES + 25;
+  for (let index = 0; index < totalEdits; index += 1) {
+    const next = `${snapshots[snapshots.length - 1]}line-${index}\n`;
+    assertEquals(doc.applyLocal(next), true);
+    snapshots.push(next);
+  }
+
+  let undoCount = 0;
+  while (doc.undo()) {
+    undoCount += 1;
+    assertEquals(doc.text, snapshots[totalEdits - undoCount]);
+  }
+  assertEquals(undoCount, MAX_HISTORY_ENTRIES);
+  assertEquals(doc.text, snapshots[totalEdits - MAX_HISTORY_ENTRIES]);
+  assertEquals(doc.undo(), false);
+
+  for (let index = 0; index < MAX_HISTORY_ENTRIES; index += 1) {
+    assertEquals(doc.redo(), true);
+  }
+  assertEquals(doc.redo(), false);
+  assertEquals(doc.text, snapshots[totalEdits]);
+});
+
+test("CanonicalDocument - enforces MAX_HISTORY_CHARS across large pastes (issue #6)", () => {
+  const doc = new CanonicalDocument("start\n");
+  const chunk = "x".repeat(256 * 1024);
+  const snapshots: string[] = ["start\n"];
+  const totalPastes = 12; // 12 * 256 KiB = 3 MiB > MAX_HISTORY_CHARS (2 MiB)
+  for (let index = 0; index < totalPastes; index += 1) {
+    const next = `${snapshots[snapshots.length - 1]}${index}:${chunk}\n`;
+    assertEquals(doc.applyLocal(next), true);
+    snapshots.push(next);
+  }
+
+  let undoCount = 0;
+  while (doc.undo()) {
+    undoCount += 1;
+    assertEquals(doc.text, snapshots[totalPastes - undoCount]);
+  }
+  assert(undoCount > 0 && undoCount < totalPastes, "character budget must evict oldest large pastes");
+  assertEquals(doc.text, snapshots[totalPastes - undoCount]);
+
+  let redoCount = 0;
+  while (doc.redo()) {
+    redoCount += 1;
+  }
+  assertEquals(redoCount, undoCount);
+  assertEquals(doc.text, snapshots[totalPastes]);
+});
+
+test("CanonicalDocument - single oversized edit remains undoable until a newer edit pushes it out (issue #6)", () => {
+  const doc = new CanonicalDocument("seed");
+  assertEquals(doc.applyLocal("seed+small"), true);
+  const huge = "H".repeat(MAX_HISTORY_CHARS + 1024);
+  assertEquals(doc.applyLocal(huge), true);
+
+  // The earlier small edit was evicted because the huge entry exceeds MAX_HISTORY_CHARS,
+  // but the huge edit itself stays as the sole undoable entry.
+  assertEquals(doc.undo(), true);
+  assertEquals(doc.text, "seed+small");
+  assertEquals(doc.undo(), false);
+  assertEquals(doc.redo(), true);
+  assertEquals(doc.text, huge);
+
+  // Once a newer edit arrives, the huge entry is evicted when budget is exceeded.
+  assertEquals(doc.applyLocal(`${huge}!`), true);
+  assertEquals(doc.undo(), true);
+  assertEquals(doc.text, huge);
+  assertEquals(doc.undo(), false);
+});
+
+test("CanonicalDocument - delta history reconstructs edge cases accurately (issue #6)", () => {
+  const cases: Array<[string, string]> = [
+    ["", "hello"],
+    ["hello", ""],
+    ["abcdef", "abXYef"],
+    ["aaaaaa", "aaa"],
+    ["aaa", "aaaaaa"],
+    ["line1\r\nline2\r\n", "line1\r\nupdated\r\nline2\r\n"],
+    ["emoji 😀😄 end", "emoji 😀😁 end"],
+  ];
+  for (const [from, to] of cases) {
+    const doc = new CanonicalDocument(from);
+    assertEquals(doc.applyLocal(to), true);
+    assertEquals(doc.text, to);
+    assertEquals(doc.undo(), true);
+    assertEquals(doc.text, from);
+    assertEquals(doc.redo(), true);
+    assertEquals(doc.text, to);
+  }
+});
+
+test("CanonicalDocument - preserves changeSet and inverseChangeSet mapping across undo, redo, new edit, and eviction (issue #6)", () => {
+  const base = "# A\n## B\nbody\n";
+  const doc = new CanonicalDocument(base);
+  const transitions: Array<{ kind: string; changeSet?: ReturnType<typeof createTextChangeSet> }> = [];
+  doc.subscribe((_state, transition) => {
+    if (transition) transitions.push({ kind: transition.kind, changeSet: transition.changeSet });
+  });
+
+  let bAnchor = analyzeMarkdown(doc.text).sections.find((s) => s.text === "B")!.anchor;
+  for (let index = 0; index < MAX_HISTORY_ENTRIES + 10; index += 1) {
+    const prefix = `p${index}\n`;
+    const next = prefix + doc.text;
+    const changeSet = createTextChangeSet(doc.text.length, next.length, [{ from: 0, to: 0, insertedLength: prefix.length }])!;
+    assertEquals(doc.applyLocal(next, changeSet), true);
+    bAnchor = reconcileSectionAnchor(doc.text, transitions.at(-1)?.changeSet, bAnchor)!;
+    assertEquals(analyzeMarkdown(doc.text).sectionByAnchor(bAnchor)?.text, "B");
+  }
+
+  // Undo twice and verify inverseChangeSet keeps B anchor exact.
+  for (let step = 0; step < 2; step += 1) {
+    assertEquals(doc.undo(), true);
+    bAnchor = reconcileSectionAnchor(doc.text, transitions.at(-1)?.changeSet, bAnchor)!;
+    assertEquals(analyzeMarkdown(doc.text).sectionByAnchor(bAnchor)?.text, "B");
+  }
+
+  // Redo once and verify forward changeSet keeps B anchor exact.
+  assertEquals(doc.redo(), true);
+  bAnchor = reconcileSectionAnchor(doc.text, transitions.at(-1)?.changeSet, bAnchor)!;
+  assertEquals(analyzeMarkdown(doc.text).sectionByAnchor(bAnchor)?.text, "B");
+
+  // New edit after undo clears redoStack and preserves exact mapping.
+  const tailInsert = "branch\n";
+  const branched = tailInsert + doc.text;
+  const branchChangeSet = createTextChangeSet(doc.text.length, branched.length, [{ from: 0, to: 0, insertedLength: tailInsert.length }])!;
+  assertEquals(doc.applyLocal(branched, branchChangeSet), true);
+  assertEquals(doc.redo(), false);
+  bAnchor = reconcileSectionAnchor(doc.text, transitions.at(-1)?.changeSet, bAnchor)!;
+  assertEquals(analyzeMarkdown(doc.text).sectionByAnchor(bAnchor)?.text, "B");
 });
