@@ -216,7 +216,9 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
     for (let k = 0; k < count; k++) {
       const line = chunk.lines[k];
       if (replaced === 0) {
-        emit(line, -1);
+        // A line put in place of the final empty line, which the other side kept as an internal blank, takes the separator that blank holds.
+        const kept = chunk.baseCount > 0 && k === count - 1 && lineEnding(line) === "" ? (isLocal ? remoteDiff : localDiff).endings[chunk.baseStart] : undefined;
+        emit(kept ? line + kept : line, -1);
         continue;
       }
       const index = chunk.baseStart + (k === count - 1 ? replaced - 1 : Math.min(k, replaced - 1));

@@ -309,6 +309,11 @@ test("ThreeWayMerge - repeated lines inside a replacement are independent of bou
   }
 });
 
+test("ThreeWayMerge - an unterminated insertion that becomes internal keeps the boundary separator", () => {
+  assertSymmetricMerge("# Tasks\n", "# Tasks\n- [ ] milk", "# Tasks\n\n- [ ] bread", "# Tasks\n- [ ] milk\n- [ ] bread");
+  assertSymmetricMerge("# Tasks\r\n", "# Tasks\r\n- [ ] milk", "# Tasks\r\n\r\n- [ ] bread", "# Tasks\r\n- [ ] milk\r\n- [ ] bread");
+});
+
 test("ThreeWayMerge - deleting adjacent lines around a blank keeps the retained text", () => {
   assertSymmetricMerge("a\n\nb", "a\n", "a\nb", "a");
   assertSymmetricMerge("a\n\nb", "a\n", "a\nX\nb", "a\nX");
