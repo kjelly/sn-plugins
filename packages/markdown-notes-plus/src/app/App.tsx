@@ -9,13 +9,15 @@ import {
   deleteCompletedInHeadingPath,
   deleteTask,
   isMindmapSuitable,
+  type MarkdownAnalysis,
   projectMindmapMarkdown,
-  sectionAnchorAt,
+  sectionAt,
   toggleTask,
   uncheckAll,
   uncheckAllInSection,
   uncheckAllInHeadingPath,
 } from "../markdown/analysis";
+import { DocumentAnalysisCache } from "../document/DocumentAnalysisCache.ts";
 import type { TextChangeSet } from "../document/PositionMap.ts";
 import { reconcileSectionAnchor } from "../document/SectionAnchor.ts";
 import { groupTasksByHeading } from "../tasks/TaskIndex";
@@ -63,7 +65,7 @@ import {
 import type { ReviewReport } from "../review/ReviewDiagnostics.ts";
 import { useVisualViewport } from "./useVisualViewport.ts";
 import { scrollToolbarWithWheel } from "../utils/toolbarWheel.ts";
-import { analyzeKanban } from "../kanban/KanbanModel.ts";
+import { isKanbanSuitable } from "../kanban/KanbanModel.ts";
 import { moveKanbanCard } from "../kanban/KanbanMove.ts";
 import type { KanbanMoveCommand } from "../kanban/KanbanView.tsx";
 import { PERF_MARKS, PERF_MEASURES } from "../performance/PerfNames.ts";
@@ -364,15 +366,16 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     appLifecycle.retireWritingEditor();
     setWritingCommand(undefined);
   };
-  const snapshot = canonical.snapshot();
-  const analysis = useMemo(() => {
+  const analysisCache = useMemo(() => new DocumentAnalysisCache((text) => {
     markPerf(PERF_MARKS.analysisStart);
-    const result = analyzeMarkdown(snapshot.text);
+    const result = analyzeMarkdown(text);
     markAndMeasurePerf(PERF_MARKS.analysisEnd, PERF_MEASURES.analysis, PERF_MARKS.analysisStart);
     return result;
-  }, [snapshot.text]);
-  const kanban = useMemo(() => analyzeKanban(snapshot.text, analysis), [snapshot.text, analysis]);
-  const kanbanSuitable = kanban.candidates.length > 0;
+  }), [canonical]);
+  useEffect(() => () => analysisCache.clear(), [analysisCache]);
+  const snapshot = canonical.snapshot();
+  const analysis = analysisCache.getForDocument(canonical, snapshot);
+  const kanbanSuitable = useMemo(() => isKanbanSuitable(analysis), [analysis]);
   const mindmapSuitable = isMindmapSuitable(snapshot.text, analysis);
   const flashcardSuitable = isFlashcardSuitable(analysis);
   const currentSection = activeSectionAnchor === undefined ? undefined : analysis.sectionByAnchor(activeSectionAnchor);
@@ -578,16 +581,33 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
       });
       canonicalTextRef.current = next.text;
       if (previous !== next.text) {
-        setActiveSectionAnchor((anchor) => {
-          return reconcileSectionAnchor(next.text, transition?.changeSet, anchor);
-        });
-        setFocusedSectionAnchor((anchor) => {
-          return reconcileSectionAnchor(next.text, transition?.changeSet, anchor);
-        });
-        setCollapsedOutlineAnchors((anchors) => {
-          const nextAnalysis = analyzeMarkdown(next.text);
-          return reconcileOutlineAnchors(anchors, transition?.changeSet, nextAnalysis);
-        });
+        const changeSet = transition?.changeSet;
+        const nextVersion = {
+          instanceId: canonical.token.instanceId,
+          revision: canonical.token.revision,
+          resetGeneration: next.resetGeneration,
+          text: next.text,
+        };
+        let nextAnalysis: MarkdownAnalysis | undefined;
+        const getNextAnalysis = () => {
+          nextAnalysis ??= analysisCache.get(nextVersion);
+          return nextAnalysis;
+        };
+        setActiveSectionAnchor((anchor) => (
+          anchor === undefined || changeSet === undefined
+            ? undefined
+            : reconcileSectionAnchor(next.text, changeSet, anchor, getNextAnalysis())
+        ));
+        setFocusedSectionAnchor((anchor) => (
+          anchor === undefined || changeSet === undefined
+            ? undefined
+            : reconcileSectionAnchor(next.text, changeSet, anchor, getNextAnalysis())
+        ));
+        setCollapsedOutlineAnchors((anchors) => (
+          changeSet === undefined || anchors.size === 0
+            ? (anchors.size === 0 ? anchors : new Set())
+            : reconcileOutlineAnchors(anchors, changeSet, getNextAnalysis())
+        ));
       }
       rerender(next);
     });
@@ -599,7 +619,7 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
       unsubscribeWritingHistory();
       unsubscribeFallback();
     };
-  }, [appLifecycle, canonical, runtime]);
+  }, [analysisCache, appLifecycle, canonical, runtime]);
 
   useEffect(() => {
     const lifecycleGeneration = bridgeLifecycleGeneration.current + 1;
@@ -833,8 +853,9 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     if (appLifecycle.applySourceEdit(next, changeSet)) bridge.notifyLocalChange(canonical.text);
   };
   const handleMoveKanbanCard = ({ source, target, token }: KanbanMoveCommand) => {
-    const currentText = canonical.text;
-    const currentAnalysis = analyzeMarkdown(currentText);
+    const currentSnapshot = canonical.snapshot();
+    const currentText = currentSnapshot.text;
+    const currentAnalysis = analysisCache.getForDocument(canonical, currentSnapshot);
     const result = moveKanbanCard({
       markdown: currentText,
       analysis: currentAnalysis,
@@ -857,12 +878,13 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     const mapAnalysis = analyzeMarkdown(mapMarkdown);
     const mapTask = mapAnalysis.tasks[ordinal];
     if (!mapTask) return;
-    const currentAnalysis = analyzeMarkdown(canonical.text);
+    const currentSnapshot = canonical.snapshot();
+    const currentAnalysis = analysisCache.getForDocument(canonical, currentSnapshot);
     const targetTask = currentAnalysis.tasks.find(
       (t) => t.text === mapTask.text && t.headingPath.join("/") === mapTask.headingPath.join("/") && t.checked === mapTask.checked
     ) ?? currentAnalysis.tasks.find((t) => t.text === mapTask.text) ?? currentAnalysis.tasks[ordinal];
     if (!targetTask) return;
-    const result = toggleTask(canonical.text, targetTask);
+    const result = toggleTask(currentSnapshot.text, targetTask);
     edit(result.markdown, result.changeSet);
   };
   const runWritingCommand = (name: WritingCommandName) => {
@@ -886,8 +908,9 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     pendingSourceSearch.current = true;
   }, []);
   const selectSourceSection = useCallback((offset: number) => {
-    setActiveSectionAnchor(sectionAnchorAt(canonical.text, offset));
-  }, [canonical]);
+    const currentAnalysis = analysisCache.getForDocument(canonical, canonical.snapshot());
+    setActiveSectionAnchor(sectionAt(currentAnalysis, offset)?.anchor);
+  }, [analysisCache, canonical]);
   const localHistoryMutation = (mutation: () => boolean) => {
     if (appLifecycle.applyHistory(mutation)) bridge.notifyLocalChange(canonical.text);
   };

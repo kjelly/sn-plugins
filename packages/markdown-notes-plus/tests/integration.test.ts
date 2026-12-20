@@ -21,6 +21,10 @@ import {
   uncheckAll,
 } from "../src/markdown/analysis.ts";
 import { reconcileSectionAnchor } from "../src/document/SectionAnchor.ts";
+import { DocumentAnalysisCache } from "../src/document/DocumentAnalysisCache.ts";
+import { reconcileOutlineAnchors } from "../src/outline/OutlineProjection.ts";
+import { createTextChangeSet } from "../src/document/PositionMap.ts";
+import { type DocumentTransition } from "../src/document/CanonicalDocument.ts";
 import { AppDocumentLifecycle } from "../src/app/AppDocumentLifecycle.ts";
 import { canReviewWritingNormalizationInPlace, modeAfterRequest } from "../src/app/AppModeTransition.ts";
 import { findMarkdownLinkAtOffset } from "../src/editor/SourceLinks.ts";
@@ -1202,6 +1206,200 @@ test("EditorKitBridge - budget-exceeded merge preserves both versions without au
   assertEquals(harnessAccept.document.getBaseText(), remote);
   harnessAccept.clock.runAll();
   assertEquals(harnessAccept.saves.length, 0);
+});
+
+test("Cross-mode undo, redo, post-undo edit, and remote reset keep text and position maps consistent (issue #6)", async () => {
+  const harness = fakeBridgeHarness();
+  const initial = "# A\n- [x] A task\n## B\nB body\n";
+  await deliverBridgeContext(harness, initial, "note-cross-mode-history");
+  const lifecycle = attachAppLifecycle(harness.document);
+  const transitions: DocumentTransition[] = [];
+  harness.document.subscribe((_state, transition) => {
+    if (transition) transitions.push(transition);
+  });
+
+  let bAnchor: number | undefined = analyzeMarkdown(harness.document.text).sections.find((s) => s.text === "B")!.anchor;
+  let collapsedOutline = new Set<number>([bAnchor]);
+
+  // 1. Source edit with exact TextChangeSet shifts ## B anchor.
+  const sourceInsert = "preface\n";
+  const afterSource = sourceInsert + harness.document.text;
+  const sourceChangeSet = createTextChangeSet(harness.document.text.length, afterSource.length, [
+    { from: 0, to: 0, insertedLength: sourceInsert.length },
+  ])!;
+  assert(lifecycle.applySourceEdit(afterSource, sourceChangeSet), "Source edit must apply");
+  bAnchor = reconcileSectionAnchor(harness.document.text, transitions.at(-1)?.changeSet, bAnchor);
+  collapsedOutline = reconcileOutlineAnchors(collapsedOutline, transitions.at(-1)?.changeSet, analyzeMarkdown(harness.document.text));
+  assertEquals(bAnchor, afterSource.indexOf("## B"));
+  assertEquals([...collapsedOutline], [bAnchor!]);
+
+  // 2. Writing edit (opaque changeSet) retires anchor mapping cleanly and preserves exact text.
+  const writingProof: WritingCapabilityProof = {
+    documentInstanceId: harness.document.token.instanceId,
+    documentRevision: harness.document.token.revision,
+    documentGeneration: harness.document.snapshot().resetGeneration,
+    editorGeneration: lifecycle.writingEditorEpoch,
+  };
+  const afterWriting = afterSource.replace("B body", "B body via Writing");
+  assert(lifecycle.applyWritingLocalIfCurrent(writingProof, writingProof.editorGeneration, afterWriting), "Writing edit must apply");
+  assertEquals(reconcileSectionAnchor(harness.document.text, transitions.at(-1)?.changeSet, bAnchor), undefined);
+
+  // Re-establish section/outline anchor on current text, then apply a structural task edit.
+  bAnchor = analyzeMarkdown(harness.document.text).sections.find((s) => s.text === "B")!.anchor;
+  collapsedOutline = new Set<number>([bAnchor]);
+  const taskResult = uncheckAll(harness.document.text);
+  assert(taskResult.changed && taskResult.changeSet !== undefined, "uncheckAll must emit changeSet");
+  assert(lifecycle.applyLocal(taskResult.markdown, taskResult.changeSet), "structural edit must apply");
+  bAnchor = reconcileSectionAnchor(harness.document.text, transitions.at(-1)?.changeSet, bAnchor);
+  collapsedOutline = reconcileOutlineAnchors(collapsedOutline, transitions.at(-1)?.changeSet, analyzeMarkdown(harness.document.text));
+  assertEquals(analyzeMarkdown(harness.document.text).sectionByAnchor(bAnchor!)?.text, "B");
+  assertEquals([...collapsedOutline], [bAnchor!]);
+
+  // 3. Cross-mode undo back through structural -> Writing -> Source, verifying Writing epoch retirement and inverse map.
+  const epochBeforeUndo = lifecycle.writingEditorEpoch;
+  assert(lifecycle.applyHistory(() => harness.document.undo()), "undo structural edit");
+  assertEquals(harness.document.text, afterWriting);
+  assert(lifecycle.writingEditorEpoch > epochBeforeUndo, "undo must retire Writing editor");
+  bAnchor = reconcileSectionAnchor(harness.document.text, transitions.at(-1)?.changeSet, bAnchor);
+  collapsedOutline = reconcileOutlineAnchors(collapsedOutline, transitions.at(-1)?.changeSet, analyzeMarkdown(harness.document.text));
+  assertEquals(analyzeMarkdown(harness.document.text).sectionByAnchor(bAnchor!)?.text, "B");
+  assertEquals([...collapsedOutline], [bAnchor!]);
+
+  assert(lifecycle.applyHistory(() => harness.document.undo()), "undo Writing edit");
+  assertEquals(harness.document.text, afterSource);
+  assert(lifecycle.applyHistory(() => harness.document.undo()), "undo Source edit");
+  assertEquals(harness.document.text, initial);
+
+  // 4. Redo back to afterWriting, then branch with a new edit.
+  assert(lifecycle.applyHistory(() => harness.document.redo()), "redo Source edit");
+  assertEquals(harness.document.text, afterSource);
+  bAnchor = analyzeMarkdown(initial).sections.find((s) => s.text === "B")!.anchor;
+  bAnchor = reconcileSectionAnchor(harness.document.text, transitions.at(-1)?.changeSet, bAnchor);
+  assertEquals(bAnchor, afterSource.indexOf("## B"));
+
+  assert(lifecycle.applyHistory(() => harness.document.redo()), "redo Writing edit");
+  assertEquals(harness.document.text, afterWriting);
+
+  const branchPrefix = "branch\n";
+  const branched = branchPrefix + harness.document.text;
+  const branchChangeSet = createTextChangeSet(harness.document.text.length, branched.length, [
+    { from: 0, to: 0, insertedLength: branchPrefix.length },
+  ])!;
+  assert(lifecycle.applySourceEdit(branched, branchChangeSet), "new edit after undo/redo must apply");
+  assertEquals(harness.document.redo(), false);
+  harness.bridge.notifyLocalChange(harness.document.text);
+  harness.clock.runAll();
+  assertEquals(harness.saves.at(-1)?.text, branched);
+
+  // 5. Remote reset clears undo/redo history and increments resetGeneration.
+  const genBeforeReset = harness.document.snapshot().resetGeneration;
+  await deliverBridgeContext(harness, "# Remote Note\nfresh\n", "note-cross-mode-reset");
+  assert(harness.document.snapshot().resetGeneration > genBeforeReset, "remote note switch must increment resetGeneration");
+  assertEquals(harness.document.undo(), false);
+  assertEquals(harness.document.redo(), false);
+  assertEquals(harness.document.text, "# Remote Note\nfresh\n");
+});
+
+test("Bridge lifecycle, undo/redo, and remote note switch share one analysis per document version (issue #5)", async () => {
+  const harness = fakeBridgeHarness();
+  const initial = "# A\n- [x] A task\n## B\n### B1\nB body\n";
+  await deliverBridgeContext(harness, initial, "note-shared-analysis");
+  const lifecycle = attachAppLifecycle(harness.document);
+
+  let analyzeCalls = 0;
+  const cache = new DocumentAnalysisCache((markdown) => {
+    analyzeCalls += 1;
+    return analyzeMarkdown(markdown);
+  });
+
+  const initialAnalysis = cache.getForDocument(harness.document, harness.document.snapshot());
+  assertEquals(analyzeCalls, 1);
+
+  let activeAnchor: number | undefined = initialAnalysis.sections.find((s) => s.text === "A")!.anchor;
+  let focusedAnchor: number | undefined = initialAnalysis.sections.find((s) => s.text === "B")!.anchor;
+  let collapsedOutline = new Set<number>([
+    initialAnalysis.sections.find((s) => s.text === "B")!.anchor,
+    initialAnalysis.sections.find((s) => s.text === "B1")!.anchor,
+  ]);
+  let previousText = harness.document.text;
+  let renderAnalysis = initialAnalysis;
+
+  const unsubscribe = harness.document.subscribe((next, transition) => {
+    if (previousText !== next.text) {
+      const changeSet = transition?.changeSet;
+      const nextVersion = {
+        instanceId: harness.document.token.instanceId,
+        revision: harness.document.token.revision,
+        resetGeneration: next.resetGeneration,
+        text: next.text,
+      };
+      let nextAnalysis: ReturnType<typeof analyzeMarkdown> | undefined;
+      const getNextAnalysis = () => {
+        nextAnalysis ??= cache.get(nextVersion);
+        return nextAnalysis;
+      };
+      activeAnchor = activeAnchor === undefined || changeSet === undefined
+        ? undefined
+        : reconcileSectionAnchor(next.text, changeSet, activeAnchor, getNextAnalysis());
+      focusedAnchor = focusedAnchor === undefined || changeSet === undefined
+        ? undefined
+        : reconcileSectionAnchor(next.text, changeSet, focusedAnchor, getNextAnalysis());
+      collapsedOutline = changeSet === undefined || collapsedOutline.size === 0
+        ? (collapsedOutline.size === 0 ? collapsedOutline : new Set())
+        : reconcileOutlineAnchors(collapsedOutline, changeSet, getNextAnalysis());
+    }
+    previousText = next.text;
+    renderAnalysis = cache.getForDocument(harness.document, next);
+  });
+
+  // Source edit with TextChangeSet: 1 parse total.
+  const callsAfterSub = analyzeCalls;
+  const sourceInsert = "preface\n";
+  const afterSource = sourceInsert + harness.document.text;
+  const sourceChangeSet = createTextChangeSet(harness.document.text.length, afterSource.length, [
+    { from: 0, to: 0, insertedLength: sourceInsert.length },
+  ])!;
+  assert(lifecycle.applySourceEdit(afterSource, sourceChangeSet), "Source edit must apply");
+  assertEquals(analyzeCalls - callsAfterSub, 1);
+  assertEquals(activeAnchor, afterSource.indexOf("# A"));
+  assertEquals(focusedAnchor, afterSource.indexOf("## B"));
+  assertEquals([...collapsedOutline], [afterSource.indexOf("## B"), afterSource.indexOf("### B1")]);
+
+  // Structural edit (uncheckAll): 1 parse total.
+  const callsBeforeTask = analyzeCalls;
+  const taskResult = uncheckAll(harness.document.text);
+  assert(taskResult.changed && taskResult.changeSet !== undefined, "uncheckAll must emit changeSet");
+  assert(lifecycle.applyLocal(taskResult.markdown, taskResult.changeSet), "structural edit must apply");
+  assertEquals(analyzeCalls - callsBeforeTask, 1);
+  assertEquals(renderAnalysis.sectionByAnchor(focusedAnchor!)?.text, "B");
+  assertEquals(renderAnalysis.tasks[0]?.checked, false);
+
+  // Undo: 1 parse total, no stale checked task.
+  const callsBeforeUndo = analyzeCalls;
+  assert(lifecycle.applyHistory(() => harness.document.undo()), "undo must apply");
+  assertEquals(analyzeCalls - callsBeforeUndo, 1);
+  assertEquals(renderAnalysis.tasks[0]?.checked, true);
+  assertEquals(renderAnalysis.sectionByAnchor(focusedAnchor!)?.text, "B");
+
+  // Redo: 1 parse total, no stale unchecked task.
+  const callsBeforeRedo = analyzeCalls;
+  assert(lifecycle.applyHistory(() => harness.document.redo()), "redo must apply");
+  assertEquals(analyzeCalls - callsBeforeRedo, 1);
+  assertEquals(renderAnalysis.tasks[0]?.checked, false);
+  assertEquals(renderAnalysis.sectionByAnchor(focusedAnchor!)?.text, "B");
+
+  // Remote note switch: resets generation, clears anchors, 1 fresh parse.
+  const callsBeforeSwitch = analyzeCalls;
+  const previousRenderAnalysis = renderAnalysis;
+  await deliverBridgeContext(harness, "# Remote Switched\n- [ ] fresh\n", "note-shared-analysis-2");
+  assertEquals(analyzeCalls - callsBeforeSwitch, 1);
+  assert(renderAnalysis !== previousRenderAnalysis, "remote note switch must produce fresh analysis");
+  assertEquals(activeAnchor, undefined);
+  assertEquals(focusedAnchor, undefined);
+  assertEquals(collapsedOutline.size, 0);
+  assertEquals(renderAnalysis.headings.map((h) => h.text), ["Remote Switched"]);
+
+  unsubscribe();
 });
 
 function assert(condition: boolean, message: string): asserts condition {
