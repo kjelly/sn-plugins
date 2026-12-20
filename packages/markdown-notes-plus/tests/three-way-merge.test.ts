@@ -277,3 +277,14 @@ test("ThreeWayMerge - returns budget-exceeded with both sides preserved when dif
   assertEquals(remoteExceeds.conflicts?.[0]?.local, smallEditLines);
   assertEquals(remoteExceeds.conflicts?.[0]?.remote, rewrittenLines);
 });
+
+test("ThreeWayMerge - keeps overlap when aligning duplicate lines", () => {
+  const base = "- [ ] task\n- [ ] task";
+  const local = "- [x] task\n- [ ] task\n- [ ] new";
+  const remote = "- [ ] urgent\n- [ ] task";
+
+  const result = threeWayMerge(base, local, remote);
+  assertEquals(result.success, false);
+  assertEquals(result.reason, "conflict");
+  assertEquals(result.text, undefined);
+});

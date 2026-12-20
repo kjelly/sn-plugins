@@ -20,7 +20,22 @@ interface DiffChunk {
 const MAX_DIFF_EDIT_DISTANCE = 2048;
 const MAX_DIFF_WORK = 4_000_000;
 
+// Diffs the reversed sequences so duplicate lines align to the latest match,
+// as the previous LCS backtrack did. Forward Myers would match the earliest
+// duplicate and could hide an overlap between two edits.
 function diffLines(baseLines: string[], targetLines: string[]): DiffChunk[] | null {
+  const reversed = diffLinesForward([...baseLines].reverse(), [...targetLines].reverse());
+  if (reversed === null) return null;
+  return reversed
+    .map((chunk) => ({
+      baseStart: baseLines.length - chunk.baseStart - chunk.baseCount,
+      baseCount: chunk.baseCount,
+      lines: chunk.lines.reverse(),
+    }))
+    .reverse();
+}
+
+function diffLinesForward(baseLines: string[], targetLines: string[]): DiffChunk[] | null {
   let prefixLen = 0;
   const minLen = Math.min(baseLines.length, targetLines.length);
   while (prefixLen < minLen && baseLines[prefixLen] === targetLines[prefixLen]) {
