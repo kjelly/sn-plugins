@@ -228,3 +228,48 @@ test("ThreeWayMerge - handles line-ending-only edits explicitly without dropping
   // Different trailing newline additions at EOF conflict symmetrically
   assertSymmetricConflict("a\nb", "a\nb\n", "a\nb\r\n", ["b"]);
 });
+
+test("ThreeWayMerge - merges a line appended after an unterminated last line with a text edit of that line", () => {
+  // Appended separator and line on one side, text edit of the last line on the other side
+  assertSymmetricMerge("a\nb", "a\nB", "a\nb\nc", "a\nB\nc");
+  // Several appended lines
+  assertSymmetricMerge("a\nb", "a\nB", "a\nb\nc\nd", "a\nB\nc\nd");
+  // Appended line that repeats the last line
+  assertSymmetricMerge("a\nb", "a\nB", "a\nb\nb\nc", "a\nB\nb\nc");
+  // Text edit that repeats the appended line
+  assertSymmetricConflict("a\nb", "a\nc", "a\nb\nc", ["b"]);
+  // Appended CRLF separator
+  assertSymmetricMerge("a\nb", "a\nB", "a\nb\r\nc", "a\nB\r\nc");
+  // Appended separator only
+  assertSymmetricMerge("a\nb", "a\nB", "a\nb\n", "a\nB\n");
+  // Text change that already added the same separator
+  assertSymmetricMerge("a\nb", "a\nB\n", "a\nb\nc", "a\nB\nc");
+  // Text change that also replaces earlier lines
+  assertSymmetricMerge("a\nb", "A\nB", "a\nb\nc", "A\nB\nc");
+  // Same appended line on both sides alongside a text edit of the last line
+  assertSymmetricMerge("a\nb", "A\nb\nc", "a\nb\nc", "A\nb\nc");
+  // Line inserted before the last line in the same change as its text edit
+  assertSymmetricMerge("a\nb", "a\nq\nB", "a\nb\nc", "a\nq\nB\nc");
+  // Line inserted before the last line by the other side
+  assertSymmetricMerge("a\nb", "a\nB", "a\nq\nb\nc", "a\nq\nB\nc");
+  // Same line inserted by both sides, one of them with a separator appended after the last line
+  assertSymmetricMerge("b", "d\nb\n", "d\nb", "d\nb\n");
+  // Line of its own appended in the same change as the text edit
+  assertSymmetricMerge("a\nb", "a\nB\nc", "a\nb\ne", "a\nB\nc\ne");
+  // Appending after an earlier line was replaced
+  assertSymmetricMerge("x\nb\nc", "X\nb\nc\nd", "x\nb\nC", "X\nb\nC\nd");
+});
+
+test("ThreeWayMerge - keeps conflicts around the unterminated last line", () => {
+  // Deleted last line against a line appended after it
+  assertSymmetricConflict("a\nb", "a\n", "a\nb\nc", ["b"]);
+  // Text change with a line of its own against the same line appended by the other side
+  assertSymmetricConflict("a\nb", "a\nB\nc", "a\nb\nc", ["b"]);
+  assertSymmetricConflict("a\nb", "a\nB\nc\nd", "a\nb\nc", ["b"]);
+  // Text change that added a different separator
+  assertSymmetricConflict("a\nb", "a\nB\r\n", "a\nb\nc", ["b"]);
+  // Different lines appended after the last line
+  assertSymmetricConflict("a\nb", "a\nb\nc", "a\nb\nd", []);
+  // Different lines inserted at the same position before the last line
+  assertSymmetricConflict("b", "d\nb\n", "c\nd\nb", []);
+});

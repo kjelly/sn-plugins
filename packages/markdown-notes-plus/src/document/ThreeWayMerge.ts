@@ -32,14 +32,31 @@ function computeLcsTable(a: string[], b: string[]): number[][] {
 
 function diffLines(baseLines: string[], targetLines: string[]): DiffChunk[] {
   const lcs = computeLcsTable(baseLines, targetLines);
+  // A line appended after a base that ends without a separator starts with that separator. The last base line keeps its text in a target line made of that text and a separator that follows the last target line matched by an earlier base line.
+  const lastLine = baseLines[baseLines.length - 1];
+  let terminatedAt = -1;
+  if (lastLine !== undefined && !lastLine.endsWith("\n")) {
+    const lastRow = lcs[baseLines.length];
+    const shared = lastRow[targetLines.length];
+    const appendedFrom = shared === 0 ? 0 : lastRow.indexOf(shared);
+    terminatedAt = targetLines.findIndex(
+      (line, index) => index >= appendedFrom && (line === lastLine + "\n" || line === lastLine + "\r\n"),
+    );
+  }
+
   let i = baseLines.length;
   let j = targetLines.length;
 
-  type DiffOp = { type: "equal" | "delete" | "insert"; baseIdx: number; line: string };
+  type DiffOp = { type: "equal" | "terminate" | "delete" | "insert"; baseIdx: number; line: string };
   const ops: DiffOp[] = [];
 
   while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && baseLines[i - 1] === targetLines[j - 1]) {
+    // Lines appended after the last base line are inserted first, so that the last base line aligns with the target line that appends a separator to it.
+    if (terminatedAt >= 0 && i === baseLines.length && j === terminatedAt + 1) {
+      ops.push({ type: "terminate", baseIdx: i - 1, line: targetLines[j - 1] });
+      i--;
+      j--;
+    } else if (i > 0 && j > 0 && baseLines[i - 1] === targetLines[j - 1]) {
       ops.push({ type: "equal", baseIdx: i - 1, line: baseLines[i - 1] });
       i--;
       j--;
@@ -65,11 +82,20 @@ function diffLines(baseLines: string[], targetLines: string[]): DiffChunk[] {
       continue;
     }
 
+    if (op.type === "terminate") {
+      // Only the separator of the last base line changed.
+      chunks.push({ baseStart: op.baseIdx, baseCount: 1, lines: [op.line] });
+      currentBase = op.baseIdx + 1;
+      idx++;
+      continue;
+    }
+
     const chunkBaseStart = currentBase;
     let baseCount = 0;
     const lines: string[] = [];
 
-    while (idx < ops.length && ops[idx].type !== "equal") {
+    // An appended line follows the last base line as its own chunk.
+    while (idx < ops.length && ops[idx].type !== "equal" && ops[idx].type !== "terminate") {
       const cur = ops[idx];
       if (cur.type === "delete") {
         baseCount++;
@@ -123,6 +149,56 @@ function stripLineEnding(line: string): string {
 
 function endsWithoutNewline(chunk: DiffChunk): boolean {
   return chunk.lines.length > 0 && !chunk.lines[chunk.lines.length - 1].endsWith("\n");
+}
+
+/**
+ * Both sides changed the last line of a base that ends without a separator. One side kept its text and appended a separator, and with it the lines it added after the last line.
+ * The other side's chunk ends with the last line's new text. Its lines are kept, the new text ends with the appended separator and the appended lines follow it.
+ * `aAppended` and `bAppended` are the chunks that follow `a` and `b`.
+ */
+function composeLastLine(
+  baseLines: string[],
+  a: DiffChunk,
+  aAppended: DiffChunk | undefined,
+  b: DiffChunk,
+  bAppended: DiffChunk | undefined,
+): DiffChunk | undefined {
+  const lastLine = baseLines[baseLines.length - 1];
+  if (lastLine === undefined || lastLine.endsWith("\n")) return undefined;
+
+  // A "text" chunk replaces base lines through the last one and ends with the last line's new text. A "separator" chunk keeps the text and appends a separator.
+  const change = (chunk: DiffChunk): "text" | "separator" | undefined => {
+    if (chunk.lines.length === 0) return undefined;
+    if (chunk.baseStart === baseLines.length - 1 && chunk.baseCount === 1 && stripLineEnding(chunk.lines[0]) === lastLine) {
+      return "separator";
+    }
+    if (chunk.baseStart + chunk.baseCount !== baseLines.length) return undefined;
+    return stripLineEnding(chunk.lines[chunk.lines.length - 1]) === lastLine ? undefined : "text";
+  };
+
+  const aChange = change(a);
+  const bChange = change(b);
+  if (aChange === undefined || bChange === undefined || aChange === bChange) return undefined;
+
+  const separatorChunk = aChange === "separator" ? a : b;
+  const textChunk = separatorChunk === a ? b : a;
+  // Lines of the text chunk may be ones its side appended after the last line. One that equals a line the other side appended would be the same line twice.
+  const appended = (separatorChunk === a ? aAppended : bAppended)?.lines;
+  if (
+    appended !== undefined &&
+    textChunk.lines.some((line) => appended.some((added) => stripLineEnding(line) === stripLineEnding(added)))
+  ) {
+    return undefined;
+  }
+  const separator = separatorChunk.lines[0].slice(lastLine.length);
+  const lastText = textChunk.lines[textChunk.lines.length - 1];
+  const text = stripLineEnding(lastText);
+  // A separator the text change already added has to be the appended one.
+  if (lastText !== text && lastText !== text + separator) return undefined;
+
+  const lines = textChunk.lines.slice();
+  lines[lines.length - 1] = text + separator;
+  return { baseStart: textChunk.baseStart, baseCount: textChunk.baseCount, lines };
 }
 
 export function threeWayMerge(base: string, local: string, remote: string): MergeResult {
@@ -205,6 +281,20 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
 
     if (rBeforeL) {
       applyChunk(rChunk);
+      rIdx++;
+      continue;
+    }
+
+    const composed = composeLastLine(
+      baseLines,
+      lChunk,
+      localChunks[lIdx + 1],
+      rChunk,
+      remoteChunks[rIdx + 1],
+    );
+    if (composed) {
+      applyChunk(composed);
+      lIdx++;
       rIdx++;
       continue;
     }
