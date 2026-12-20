@@ -262,8 +262,8 @@ test("ThreeWayMerge - merges a line appended after an unterminated last line wit
   assertSymmetricMerge("a\nb", "a\nB", "a\nb\nc", "a\nB\nc");
   // Several appended lines
   assertSymmetricMerge("a\nb", "a\nB", "a\nb\nc\nd", "a\nB\nc\nd");
-  // Text edit that repeats the appended line
-  assertSymmetricConflict("a\nb", "a\nc", "a\nb\nc", ["b"]);
+  // A replacement occupies the last base line, the insertion follows it.
+  assertSymmetricMerge("a\nb", "a\nc", "a\nb\nc", "a\nc\nc");
   // Appended CRLF separator
   assertSymmetricMerge("a\nb", "a\nB", "a\nb\r\nc", "a\nB\r\nc");
   // Appended separator only
@@ -289,13 +289,58 @@ test("ThreeWayMerge - merges a line appended after an unterminated last line wit
 test("ThreeWayMerge - keeps conflicts around the unterminated last line", () => {
   // Deleted last line and a line appended after it
   assertSymmetricMerge("a\nb", "a\n", "a\nb\nc", "a\nc");
-  // Text change with a line of its own against the same line appended by the other side
-  assertSymmetricConflict("a\nb", "a\nB\nc", "a\nb\nc", ["b"]);
-  assertSymmetricConflict("a\nb", "a\nB\nc\nd", "a\nb\nc", ["b"]);
+  // A replacement and an adjacent insertion occupy different base positions, as on main.
+  assertSymmetricMerge("a\nb", "a\nB\nc", "a\nb\nc", "a\nB\nc\nc");
+  assertSymmetricMerge("a\nb", "a\nB\nc\nd", "a\nb\nc", "a\nB\nc\nd\nc");
   // Text change that added a different separator
   assertSymmetricConflict("a\nb", "a\nB\r\n", "a\nb\nc", ["b"]);
   // Different lines appended after the last line
   assertSymmetricConflict("a\nb", "a\nb\nc", "a\nb\nd", []);
   // Different lines inserted at the same position before the last line
   assertSymmetricConflict("b", "d\nb\n", "c\nd\nb", []);
+});
+
+test("ThreeWayMerge - repeated lines inside a replacement are independent of boundary insertions", () => {
+  assertSymmetricMerge("# Plan\nIntro\n", "# Plan\n\nIntro\n", "# Goals\n\nDetails\nIntro\n", "# Goals\n\nDetails\n\nIntro\n");
+  for (const line of ["", "repeat"]) {
+    const replacement = `x\r\n${line}\ny\r\nb`;
+    assertSymmetricMerge("a\r\nb", `a\r\n${line}\nb`, replacement, `x\r\n${line}\ny\r\n${line}\nb`);
+    assertSymmetricMerge("a\r\nb", `${line}\na\r\nb`, replacement, `${line}\nx\r\n${line}\ny\r\nb`);
+  }
+});
+
+test("ThreeWayMerge - deleting adjacent lines around a blank keeps the retained text", () => {
+  assertSymmetricMerge("a\n\nb", "a\n", "a\nb", "a");
+  assertSymmetricMerge("a\n\nb", "a\n", "a\nX\nb", "a\nX");
+});
+
+test("ThreeWayMerge - same-gap insertions are applied once or conflict in either order", () => {
+  assertSymmetricMerge("a\nb\nc", "a\nx\nb\nc", "a\nx\nb\nC", "a\nx\nb\nC");
+  assertSymmetricConflict("a\nb", "a\nx\nb", "a\ny\nb", []);
+  assertSymmetricConflict("a\nb", "a\nx\nb", "a\nx\r\nb", []);
+});
+
+test("ThreeWayMerge - independent edits preserve each line's own separator", () => {
+  for (const first of ["\n", "\r\n"]) {
+    for (const second of ["\n", "\r\n"]) {
+      for (const end of ["", "\n", "\r\n"]) {
+        const base = "a" + first + "b" + second + "tail" + end;
+        for (const repeated of ["", "x", "Y"]) {
+          const insert = repeated + second;
+          const replace = "X" + first + repeated + second + "Y" + first;
+          for (const left of ["", replace, insert + "a" + first]) {
+            for (const right of ["", "B" + second, insert + "b" + second]) {
+              assertSymmetricMerge(base, left + "b" + second + "tail" + end,
+                "a" + first + right + "tail" + end, left + right + "tail" + end);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("ThreeWayMerge - a terminal empty line can become an internal blank line", () => {
+  assertSymmetricMerge("a\n", "a\n\nb", "A\n", "A\n\nb");
+  assertSymmetricMerge("a\n", "a\n\r\nb", "A\n", "A\n\r\nb");
 });

@@ -26,8 +26,6 @@ interface LineDiff {
 interface Lines {
   lines: string[];
   texts: string[];
-  /** What matches lines: a line's text, or "\n" for the final separator, which no line text contains. A blank line is thus never taken for the final separator, nor the other way round. */
-  keys: string[];
 }
 
 function computeLcsTable(a: string[], b: string[]): number[][] {
@@ -46,7 +44,7 @@ function computeLcsTable(a: string[], b: string[]): number[][] {
 
 /** Finds the changes by line text. Separators take no part in it, so they never turn an untouched line into a changed one. */
 function diffLines(base: Lines, target: Lines): LineDiff {
-  const lcs = computeLcsTable(base.keys, target.keys);
+  const lcs = computeLcsTable(base.texts, target.texts);
   const endings: (string | undefined)[] = new Array(base.lines.length).fill(undefined);
 
   type DiffOp = { type: "equal"; baseIdx: number } | { type: "insert"; baseIdx: number; line: string } | { type: "delete"; baseIdx: number };
@@ -55,7 +53,7 @@ function diffLines(base: Lines, target: Lines): LineDiff {
   let i = base.lines.length;
   let j = target.lines.length;
   while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && base.keys[i - 1] === target.keys[j - 1]) {
+    if (i > 0 && j > 0 && base.texts[i - 1] === target.texts[j - 1]) {
       ops.push({ type: "equal", baseIdx: i - 1 });
       endings[i - 1] = lineEnding(target.lines[j - 1]);
       i--;
@@ -130,9 +128,7 @@ function splitLines(text: string): Lines {
   } else if (text.length > 0) {
     lines.push("");
   }
-  const texts = lines.map(stripLineEnding);
-  const keys = texts.map((text, index) => (text === "" && index === lines.length - 1 ? "\n" : text));
-  return { lines, texts, keys };
+  return { lines, texts: lines.map(stripLineEnding) };
 }
 
 function stripLineEnding(line: string): string {
@@ -150,7 +146,7 @@ function lineEnding(line: string): string {
 /**
  * Merges two changes of a text by line. Lines are matched and merged by their text alone, and a final separator is an empty line of its own, so that lines added after it and its removal are ordinary insertions and deletions.
  * Each line keeps its own separator. The separator after a merged line comes from the side that changed it, or from the base when neither side did. Two sides that give a line different separators conflict, as do a side that removed the final separator and a side that changed it.
- * A change and an insertion of the other side that meet and share a line's text conflict as well, so that the line is not merged twice.
+ * Replacements occupy half-open base ranges. Insertions occupy a gap between lines.
  */
 export function threeWayMerge(baseText: string, localText: string, remoteText: string): MergeResult {
   if (localText === remoteText) {
@@ -200,8 +196,8 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
     const line = base.lines[index];
     const localSeparator = localDiff.endings[index];
     const remoteSeparator = remoteDiff.endings[index];
-    // The final separator is an empty line of its own.
-    if (line === "") {
+    // A terminal empty line aligned with an internal blank now carries a separator.
+    if (line === "" && !localSeparator && !remoteSeparator) {
       trailing = true;
       return;
     }
@@ -274,17 +270,11 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
       continue;
     }
 
-    // A change that touches a pure insertion of the other side and holds a line equal to one of the inserted lines would merge that line twice.
-    const sameText = (a: string, b: string): boolean => a !== "" && b !== "" && stripLineEnding(a) === stripLineEnding(b);
-    const duplicates = (chunk: DiffChunk, inserted: DiffChunk): boolean =>
-      chunk.baseCount > 0 &&
-      inserted.baseCount === 0 &&
-      (inserted.baseStart === chunk.baseStart || inserted.baseStart === chunk.baseStart + chunk.baseCount) &&
-      chunk.lines.some((line) => inserted.lines.some((added) => sameText(line, added)));
-    const mergedTwice = duplicates(lChunk, rChunk) || duplicates(rChunk, lChunk);
+    // Insertions at the same gap must agree (handled above). An insertion
+    // at either edge of a replacement is independent, even for repeated text.
     const bothPureInsert = lChunk.baseCount === 0 && rChunk.baseCount === 0;
-    const lBeforeR = !mergedTwice && (bothPureInsert ? lChunk.baseStart < rChunk.baseStart : lEnd <= rChunk.baseStart);
-    const rBeforeL = !mergedTwice && (bothPureInsert ? rChunk.baseStart < lChunk.baseStart : rEnd <= lChunk.baseStart);
+    const lBeforeR = bothPureInsert ? lChunk.baseStart < rChunk.baseStart : lEnd <= rChunk.baseStart;
+    const rBeforeL = bothPureInsert ? rChunk.baseStart < lChunk.baseStart : rEnd <= lChunk.baseStart;
 
     if (lBeforeR) {
       applyChunk(lChunk, true);

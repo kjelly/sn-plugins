@@ -185,3 +185,14 @@ if [ -z "$base_url" ]; then
 fi
 python3 scripts/build.py --owner "${GITHUB_REPOSITORY_OWNER}" --base-url "$base_url"
 '''
+
+[tasks."test:merge-diff"]
+description = "Compare three-way merges with main (override with MERGE_BASE_REF)"
+dir = "packages/markdown-notes-plus"
+run = '''
+set -eu
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/merge-diff.XXXXXX")
+trap 'rm -f "$scratch/base.ts"; rmdir "$scratch"' EXIT
+git show "${MERGE_BASE_REF:-origin/main}:packages/markdown-notes-plus/src/document/ThreeWayMerge.ts" > "$scratch/base.ts"
+bun tests/three-way-merge-diff.ts "$scratch/base.ts"
+'''
