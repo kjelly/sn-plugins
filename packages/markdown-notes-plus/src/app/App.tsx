@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { DocumentState } from "../document/CanonicalDocument";
+import type { DocumentState, DocumentTransition } from "../document/CanonicalDocument";
 import type { EditorRuntime } from "../standardnotes/EditorRuntime.ts";
 import {
   analyzeMarkdown,
@@ -34,6 +34,8 @@ import {
   duplicateSubtree,
 } from "../markdown/structuralEditing.ts";
 import { installThemeBridge } from "../theme/theme";
+import { EditorToolbarLead, PaletteButton, StatusInfo } from "./EditorToolbar.tsx";
+import { BridgeSaveRegistrar, registerGlobalShortcuts, subscribeAppDocument } from "./AppEventRegistration.ts";
 import type { SourceEditorHandle } from "../editor/SourceEditor";
 import type { WritingCommand, WritingCommandName, WritingHeadingNavigation } from "../editor/WritingEditor";
 import type { WritingCapabilityProof, WritingRoundTripResult } from "../editor/WritingEditorLifecycle";
@@ -117,107 +119,6 @@ const LazyReviewPanel = React.lazy(async () => {
 });
 
 type MindMapScope = "entire-note" | "current-section";
-
-function SidebarToggleButton({
-  sidebarOpen,
-  onToggle,
-}: {
-  sidebarOpen: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`sidebar-toggle-btn ${sidebarOpen ? "active" : ""}`}
-      onClick={onToggle}
-      title="Toggle sidebar (Ctrl+\)"
-      aria-label="Toggle sidebar"
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-        <line x1="15" y1="3" x2="15" y2="21" />
-      </svg>
-      <span>Sidebar</span>
-    </button>
-  );
-}
-
-function EditorNavigationControls({
-  mode,
-  onModeChange,
-  historyDisabled,
-  onUndo,
-  onRedo,
-  mindmapSuitable = true,
-  kanbanSuitable = false,
-  flashcardSuitable = false,
-  showHistory = true,
-}: {
-  mode: AppMode;
-  onModeChange: (mode: AppMode) => void;
-  historyDisabled: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
-  mindmapSuitable?: boolean;
-  kanbanSuitable?: boolean;
-  flashcardSuitable?: boolean;
-  showHistory?: boolean;
-}) {
-  const availableModes: AppMode[] = ["writing", "source", ...(mindmapSuitable ? ["mindmap", "split"] as AppMode[] : []), ...(kanbanSuitable ? ["kanban"] as AppMode[] : []), ...(flashcardSuitable ? ["flashcards"] as AppMode[] : [])];
-
-  return <>
-    <div className="mode-buttons" role="toolbar" aria-label="Editor mode">
-      {availableModes.map((candidate) => <button type="button" key={candidate} className={mode === candidate ? "active" : ""} onClick={() => onModeChange(candidate)}>{candidate[0].toUpperCase() + candidate.slice(1)}</button>)}
-    </div>
-    {showHistory ? <>
-      <button type="button" disabled={historyDisabled} onClick={onUndo} title="Undo">Undo</button>
-      <button type="button" disabled={historyDisabled} onClick={onRedo} title="Redo">Redo</button>
-    </> : null}
-  </>;
-}
-
-function StatusInfo({
-  currentSection,
-  snapshot,
-  sourceFallbackText,
-  writingCapability,
-  writingVisible,
-  bridgeState,
-}: {
-  currentSection?: { path: string[] };
-  snapshot: DocumentState;
-  sourceFallbackText?: string;
-  writingCapability: WritingAdmissionCapability;
-  writingVisible: boolean;
-  bridgeState: { saveRequested: boolean };
-}) {
-  return (
-    <div className="status-and-sidebar">
-      <span className="current-section" aria-label="Current section">
-        {currentSection?.path.length ? currentSection.path.join(" / ") : ""}
-      </span>
-      <span className="status" role="status">
-        {snapshot.locked
-          ? "Locked · read-only"
-          : sourceFallbackText !== undefined
-          ? "Source fallback · edit to apply"
-          : writingCapability.kind === "unsupported"
-          ? `Writing 僅支援 Source mode：${writingCapability.reason}`
-          : writingCapability.kind === "normalizable" && writingVisible
-          ? "Writing 需要正規化格式"
-          : writingCapability.kind === "unproven" && writingVisible
-          ? writingCapability.reason
-          : snapshot.pendingRemote !== undefined
-          ? "Remote update pending"
-          : snapshot.dirty
-          ? bridgeState.saveRequested
-            ? "Edited · save requested; host confirmation unavailable"
-            : "Edited · save pending"
-          : "Ready"}
-      </span>
-    </div>
-  );
-}
 
 function WritingNormalizationDialog({
   capability,
@@ -361,7 +262,7 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
   const pendingSourceSearch = useRef(false);
   const canonicalTextRef = useRef(canonical.text);
   const pendingJump = useRef<{ from: number; to: number }>();
-  const bridgeLifecycleGeneration = useRef(0);
+  const [bridgeSaveRegistrar] = useState(() => new BridgeSaveRegistrar());
   writingHistoryResetRef.current = () => {
     appLifecycle.retireWritingEditor();
     setWritingCommand(undefined);
@@ -434,17 +335,6 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
       if (typeof media.removeEventListener === "function") media.removeEventListener("change", handleChange);
       else media.removeListener(handleChange);
     };
-  }, []);
-
-  useEffect(() => {
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key === "p" || e.key === "P")) {
-        e.preventDefault();
-        setPaletteOpen((prev) => !prev);
-      }
-    };
-    self.addEventListener("keydown", handleGlobalKeyDown);
-    return () => self.removeEventListener("keydown", handleGlobalKeyDown);
   }, []);
 
   useEffect(() => {
@@ -550,26 +440,17 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     }
   }, [flashcardSuitable, kanbanSuitable, mindmapSuitable, mode, requestMode, writingCapability.kind]);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
-        event.preventDefault();
-        toggleSidebar();
-      }
-    };
-    globalThis.addEventListener("keydown", handleKeyDown);
-    return () => globalThis.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  useEffect(() => registerGlobalShortcuts(globalThis, {
+    togglePalette: () => setPaletteOpen((open) => !open),
+    toggleSidebar,
+  }), [toggleSidebar]);
 
   useEffect(() => {
     if (mindMapScope === "current-section" && !currentSection) setMindMapScope("entire-note");
   }, [currentSection, mindMapScope]);
 
   useEffect(() => {
-    const unsubscribeFallback = appLifecycle.subscribeFallback(setSourceFallbackText);
-    const unsubscribeHost = runtime.subscribeHostChange(() => rerender(canonical.snapshot()));
-    const unsubscribeWritingHistory = runtime.subscribeWritingHistoryReset(() => writingHistoryResetRef.current());
-    const unsubscribe = canonical.subscribe((next, transition) => {
+    const handleCanonical = (next: DocumentState, transition?: DocumentTransition) => {
       const previous = canonicalTextRef.current;
       writingEnableAttemptRef.current = observeWritingCanonical(writingEnableAttemptRef.current, {
         previousCanonicalText: previous,
@@ -610,39 +491,20 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
         ));
       }
       rerender(next);
-    });
-    const uninstallTheme = installThemeBridge(() => rerender(canonical.snapshot()));
-    return () => {
-      uninstallTheme();
-      unsubscribe();
-      unsubscribeHost();
-      unsubscribeWritingHistory();
-      unsubscribeFallback();
     };
+    return subscribeAppDocument({ appLifecycle, canonical, subscribeHostChange: (listener) => runtime.subscribeHostChange(listener), subscribeWritingHistoryReset: (listener) => runtime.subscribeWritingHistoryReset(listener) }, {
+      onFallback: setSourceFallbackText,
+      onHostChange: () => rerender(canonical.snapshot()),
+      onWritingHistoryReset: () => writingHistoryResetRef.current(),
+      onCanonical: handleCanonical,
+      installTheme: installThemeBridge,
+      onThemeChange: () => rerender(canonical.snapshot()),
+    });
   }, [analysisCache, appLifecycle, canonical, runtime]);
 
   useEffect(() => {
-    const lifecycleGeneration = bridgeLifecycleGeneration.current + 1;
-    bridgeLifecycleGeneration.current = lifecycleGeneration;
-    const flush = () => bridge.flush();
-    const flushWhenHidden = () => { if (document.visibilityState === "hidden") bridge.flush(); };
-    const dispose = () => { bridge.dispose(); };
-    globalThis.addEventListener("beforeunload", flush);
-    globalThis.addEventListener("blur", flush);
-    globalThis.addEventListener("pagehide", dispose);
-    document.addEventListener("visibilitychange", flushWhenHidden);
-    return () => {
-      globalThis.removeEventListener("beforeunload", flush);
-      globalThis.removeEventListener("blur", flush);
-      globalThis.removeEventListener("pagehide", dispose);
-      document.removeEventListener("visibilitychange", flushWhenHidden);
-      bridge.flush();
-      queueMicrotask(() => {
-        if (bridgeLifecycleGeneration.current !== lifecycleGeneration) return;
-        bridge.dispose();
-      });
-    };
-  }, [bridge]);
+    return bridgeSaveRegistrar.register(bridge, { window: globalThis, document });
+  }, [bridge, bridgeSaveRegistrar]);
 
   const edit = (next: string, changeSet?: TextChangeSet, proof?: WritingCapabilityProof, performanceSequence?: number) => {
     const performanceMetadata = performanceSequence === undefined ? {} : { sequence: performanceSequence };
@@ -973,6 +835,29 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
     }
   }, [jumpToSource, mode]);
 
+  const openPalette = () => setPaletteOpen(true);
+  const renderToolbarLead = (showHistory = true) => <EditorToolbarLead
+    sidebarOpen={sidebarOpen}
+    onToggleSidebar={toggleSidebar}
+    mode={mode}
+    onModeChange={requestMode}
+    historyDisabled={snapshot.locked}
+    onUndo={() => localHistoryMutation(() => canonical.undo())}
+    onRedo={() => localHistoryMutation(() => canonical.redo())}
+    mindmapSuitable={mindmapSuitable}
+    kanbanSuitable={kanbanSuitable}
+    flashcardSuitable={flashcardSuitable}
+    showHistory={showHistory}
+  />;
+  const renderStatusInfo = (statusWritingVisible: boolean) => <StatusInfo
+    currentSection={currentSection}
+    snapshot={snapshot}
+    sourceFallbackText={sourceFallbackText}
+    writingCapability={writingCapability}
+    writingVisible={statusWritingVisible}
+    bridgeState={bridgeState}
+  />;
+
   return <main className={`app-shell mode-${mode}`} aria-busy={writingCapability.kind === "unproven"}>
     {writingNormalizationPrompt && writingCapability.kind === "normalizable" ? <WritingNormalizationDialog
       capability={writingCapability}
@@ -1017,8 +902,7 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
       <section className="editing-grid">
         {/* Keep Milkdown mounted across mode changes so its selection/history stay local. */}
         <section className="writing-pane pane" hidden={!writingVisible}><div className={`pane-toolbar ${writingVisible ? "app-toolbar" : ""}`} role="toolbar" aria-label="Writing tools" onWheel={handleToolbarWheel}>
-          <SidebarToggleButton sidebarOpen={sidebarOpen} onToggle={toggleSidebar} />
-          <EditorNavigationControls mode={mode} onModeChange={requestMode} historyDisabled={snapshot.locked} onUndo={() => localHistoryMutation(() => canonical.undo())} onRedo={() => localHistoryMutation(() => canonical.redo())} mindmapSuitable={mindmapSuitable} kanbanSuitable={kanbanSuitable} flashcardSuitable={flashcardSuitable} />
+          {renderToolbarLead()}
           <button type="button" disabled={writingReadOnly} onMouseDown={(e) => e.preventDefault()} onClick={() => runWritingCommand("task")} title="Task list">Task</button>
           <button type="button" disabled={writingReadOnly} onMouseDown={(e) => e.preventDefault()} onClick={() => runWritingCommand("heading")} title="Heading 1">H1</button>
           <button type="button" disabled={writingReadOnly} onMouseDown={(e) => e.preventDefault()} onClick={() => runWritingCommand("heading2")} title="Heading 2">H2</button>
@@ -1030,9 +914,9 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
           <button type="button" disabled={writingReadOnly} onMouseDown={(e) => e.preventDefault()} onClick={() => runWritingCommand("divider")} title="Divider">Divider</button>
           <button type="button" disabled={snapshot.locked || !appLifecycle.canApplyLocal()} onMouseDown={(e) => e.preventDefault()} onClick={handleNormalizeBareUrls} title="Convert bare URLs to Markdown links">{writingCapability.editable ? "Convert bare URLs to Markdown links" : "Convert to enable Writing mode"}</button>
           <button type="button" disabled={snapshot.locked} onMouseDown={(e) => e.preventDefault()} onClick={() => setTemplateModalOpen(true)} title="Templates & Snippets Manager">Templates</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setPaletteOpen(true)} title="Command & Navigation Palette (Ctrl+P)">Palette</button>
+          <PaletteButton onOpen={openPalette} />
           <span className="slash-hint">Type / for commands</span>
-          {writingVisible ? <StatusInfo currentSection={currentSection} snapshot={snapshot} sourceFallbackText={sourceFallbackText} writingCapability={writingCapability} writingVisible={writingVisible} bridgeState={bridgeState} /> : null}
+          {writingVisible ? renderStatusInfo(writingVisible) : null}
           </div><ErrorBoundary>{snapshot.resetGeneration > 0 ? <React.Suspense fallback={<pre className="writing-loading-preview" aria-label="Note preview while Writing editor loads">{snapshot.text}</pre>}><LazyWritingEditor key={writingResetEpoch} value={snapshot.text} headings={headings} readOnly={writingReadOnly || !writingVisible} writingProof={{ documentInstanceId: canonical.token.instanceId, documentRevision: canonical.token.revision, documentGeneration: snapshot.resetGeneration, editorGeneration: writingResetEpoch }} onChange={(next, proof, performanceSequence) => edit(next, undefined, proof, performanceSequence)} onSelectWholeNote={() => { pendingJump.current = { from: 0, to: canonical.text.length }; requestMode("source"); }} onSearchWholeNote={() => { requestSourceSearch(); requestMode("source"); }} onUndoWholeNote={() => localHistoryMutation(() => canonical.undo())} onRedoWholeNote={() => localHistoryMutation(() => canonical.redo())} command={writingCommand} insertPayload={insertPayload} headingNavigation={writingHeadingNavigation} library={library} deadlineDay={todayKey} onCapabilityChange={handleWritingCapabilityChange} onLosslessFallback={(markdown, result, proof) => {
           const currentProof = canonical.snapshot();
           if (proof.documentInstanceId !== canonical.token.instanceId ||
@@ -1049,10 +933,10 @@ export function App({ runtime }: { runtime: EditorRuntime }) {
             : result.reason);
           appLifecycle.preserveWritingFallback(markdown);
         }} /></React.Suspense> : <pre className="writing-loading-preview" aria-label="Waiting for note context" />}</ErrorBoundary></section>
-        {mode === "source" ? <section className="source-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Source tools" onWheel={handleToolbarWheel}><SidebarToggleButton sidebarOpen={sidebarOpen} onToggle={toggleSidebar} /><EditorNavigationControls mode={mode} onModeChange={requestMode} historyDisabled={snapshot.locked} onUndo={() => localHistoryMutation(() => canonical.undo())} onRedo={() => localHistoryMutation(() => canonical.redo())} mindmapSuitable={mindmapSuitable} kanbanSuitable={kanbanSuitable} flashcardSuitable={flashcardSuitable} /><button type="button" onClick={requestSourceSearch}>Search / Replace</button><button type="button" disabled={snapshot.locked || !sourceEditorReady} onMouseDown={(e) => e.preventDefault()} onClick={() => setTemplateModalOpen(true)} title="Templates & Snippets Manager">Templates</button><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setPaletteOpen(true)} title="Command & Navigation Palette (Ctrl+P)">Palette</button><StatusInfo currentSection={currentSection} snapshot={snapshot} sourceFallbackText={sourceFallbackText} writingCapability={writingCapability} writingVisible={writingVisible} bridgeState={bridgeState} /></div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading source editor…</div>}><LazySourceEditor ref={sourceEditorRef} value={sourceFallbackText ?? snapshot.text} resetGeneration={snapshot.resetGeneration} readOnly={snapshot.locked} onChange={editSource} onReady={handleSourceReady} onSelection={selectSourceSection} /></React.Suspense></ErrorBoundary></section> : null}
-        {mode === "split" || mode === "mindmap" ? <section className="map-pane pane"><div className={`pane-toolbar ${mode === "mindmap" ? "app-toolbar" : ""}`} role="toolbar" aria-label="Mindmap tools" onWheel={handleToolbarWheel}>{mode === "mindmap" ? <><SidebarToggleButton sidebarOpen={sidebarOpen} onToggle={toggleSidebar} /><EditorNavigationControls mode={mode} onModeChange={requestMode} historyDisabled={snapshot.locked} onUndo={() => localHistoryMutation(() => canonical.undo())} onRedo={() => localHistoryMutation(() => canonical.redo())} mindmapSuitable={mindmapSuitable} kanbanSuitable={kanbanSuitable} flashcardSuitable={flashcardSuitable} /><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setPaletteOpen(true)} title="Command & Navigation Palette (Ctrl+P)">Palette</button></> : null}<label>Tasks <select value={filter} onChange={(event) => setFilter(event.target.value as MindMapFilter)}><option value="all">All</option><option value="open">Open only</option><option value="hide">Hide tasks</option></select></label><label>Scope <select value={mindMapScope} onChange={(event) => setMindMapScope(event.target.value as MindMapScope)} disabled={!currentSection && mindMapScope === "current-section"}><option value="entire-note">Entire note</option><option value="current-section" disabled={!currentSection}>Current section</option></select></label><span className="map-controls">Pan · Zoom · Fit on refresh</span>{mode === "mindmap" ? <StatusInfo currentSection={currentSection} snapshot={snapshot} sourceFallbackText={sourceFallbackText} writingCapability={writingCapability} writingVisible={writingVisible} bridgeState={bridgeState} /> : null}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading mind map…</div>}><LazyMindMapView markdown={mapMarkdown} readOnly={snapshot.locked} onToggleTask={toggleMindmapTask} deadlineDay={todayKey} /></React.Suspense></ErrorBoundary></section> : null}
-        {mode === "kanban" ? <section className="kanban-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Kanban tools" onWheel={handleToolbarWheel}><SidebarToggleButton sidebarOpen={sidebarOpen} onToggle={toggleSidebar} /><EditorNavigationControls mode={mode} onModeChange={requestMode} historyDisabled={snapshot.locked} onUndo={() => localHistoryMutation(() => canonical.undo())} onRedo={() => localHistoryMutation(() => canonical.redo())} mindmapSuitable={mindmapSuitable} kanbanSuitable={kanbanSuitable} flashcardSuitable={flashcardSuitable} /><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setPaletteOpen(true)} title="Command & Navigation Palette (Ctrl+P)">Palette</button><StatusInfo currentSection={currentSection} snapshot={snapshot} sourceFallbackText={sourceFallbackText} writingCapability={writingCapability} writingVisible={writingVisible} bridgeState={bridgeState} /></div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading kanban…</div>}><LazyKanbanView markdown={snapshot.text} analysis={analysis} token={canonical.token} locked={snapshot.locked} fallback={appLifecycle.hasFallback} conflicted={snapshot.pendingRemote !== undefined} onMove={handleMoveKanbanCard} /></React.Suspense></ErrorBoundary></section> : null}
-        {mode === "flashcards" ? <section className="flashcard-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Flashcard tools" onWheel={handleToolbarWheel}><SidebarToggleButton sidebarOpen={sidebarOpen} onToggle={toggleSidebar} /><EditorNavigationControls mode={mode} onModeChange={requestMode} historyDisabled={snapshot.locked} onUndo={() => localHistoryMutation(() => canonical.undo())} onRedo={() => localHistoryMutation(() => canonical.redo())} mindmapSuitable={mindmapSuitable} kanbanSuitable={kanbanSuitable} flashcardSuitable={flashcardSuitable} showHistory={false} /><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setPaletteOpen(true)} title="Command & Navigation Palette (Ctrl+P)">Palette</button><StatusInfo currentSection={currentSection} snapshot={snapshot} sourceFallbackText={sourceFallbackText} writingCapability={writingCapability} writingVisible={false} bridgeState={bridgeState} /></div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading flashcards…</div>}><LazyFlashcardView markdown={snapshot.text} analysis={analysis} documentIdentity={{ instanceId: canonical.token.instanceId, revision: canonical.token.revision, generation: snapshot.resetGeneration }} /></React.Suspense></ErrorBoundary></section> : null}
+        {mode === "source" ? <section className="source-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Source tools" onWheel={handleToolbarWheel}>{renderToolbarLead()}<button type="button" onClick={requestSourceSearch}>Search / Replace</button><button type="button" disabled={snapshot.locked || !sourceEditorReady} onMouseDown={(e) => e.preventDefault()} onClick={() => setTemplateModalOpen(true)} title="Templates & Snippets Manager">Templates</button><PaletteButton onOpen={openPalette} />{renderStatusInfo(writingVisible)}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading source editor…</div>}><LazySourceEditor ref={sourceEditorRef} value={sourceFallbackText ?? snapshot.text} resetGeneration={snapshot.resetGeneration} readOnly={snapshot.locked} onChange={editSource} onReady={handleSourceReady} onSelection={selectSourceSection} /></React.Suspense></ErrorBoundary></section> : null}
+        {mode === "split" || mode === "mindmap" ? <section className="map-pane pane"><div className={`pane-toolbar ${mode === "mindmap" ? "app-toolbar" : ""}`} role="toolbar" aria-label="Mindmap tools" onWheel={handleToolbarWheel}>{mode === "mindmap" ? <>{renderToolbarLead()}<PaletteButton onOpen={openPalette} /></> : null}<label>Tasks <select value={filter} onChange={(event) => setFilter(event.target.value as MindMapFilter)}><option value="all">All</option><option value="open">Open only</option><option value="hide">Hide tasks</option></select></label><label>Scope <select value={mindMapScope} onChange={(event) => setMindMapScope(event.target.value as MindMapScope)} disabled={!currentSection && mindMapScope === "current-section"}><option value="entire-note">Entire note</option><option value="current-section" disabled={!currentSection}>Current section</option></select></label><span className="map-controls">Pan · Zoom · Fit on refresh</span>{mode === "mindmap" ? renderStatusInfo(writingVisible) : null}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading mind map…</div>}><LazyMindMapView markdown={mapMarkdown} readOnly={snapshot.locked} onToggleTask={toggleMindmapTask} deadlineDay={todayKey} /></React.Suspense></ErrorBoundary></section> : null}
+        {mode === "kanban" ? <section className="kanban-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Kanban tools" onWheel={handleToolbarWheel}>{renderToolbarLead()}<PaletteButton onOpen={openPalette} />{renderStatusInfo(writingVisible)}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading kanban…</div>}><LazyKanbanView markdown={snapshot.text} analysis={analysis} token={canonical.token} locked={snapshot.locked} fallback={appLifecycle.hasFallback} conflicted={snapshot.pendingRemote !== undefined} onMove={handleMoveKanbanCard} /></React.Suspense></ErrorBoundary></section> : null}
+        {mode === "flashcards" ? <section className="flashcard-pane pane"><div className="pane-toolbar app-toolbar" role="toolbar" aria-label="Flashcard tools" onWheel={handleToolbarWheel}>{renderToolbarLead(false)}<PaletteButton onOpen={openPalette} />{renderStatusInfo(false)}</div><ErrorBoundary><React.Suspense fallback={<div className="loading">Loading flashcards…</div>}><LazyFlashcardView markdown={snapshot.text} analysis={analysis} documentIdentity={{ instanceId: canonical.token.instanceId, revision: canonical.token.revision, generation: snapshot.resetGeneration }} /></React.Suspense></ErrorBoundary></section> : null}
       </section>
       {mode !== "mindmap" ? <>
         {sidebarOpen ? <div className="sidebar-backdrop" onClick={closeSidebar} aria-hidden="true" /> : null}
