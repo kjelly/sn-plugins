@@ -1,5 +1,6 @@
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
 
 function assertEquals<T>(actual: T, expected: T, message = "values are not equal"): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -12,38 +13,16 @@ function assertString(value: unknown, message: string): string {
   return value;
 }
 
-async function waitForManifest(url: string): Promise<Record<string, unknown>> {
-  const deadline = Date.now() + 10_000;
-  let lastError = "server did not become ready";
-
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        lastError = `GET ${url} returned HTTP ${response.status}`;
-      } else {
-        const manifest: unknown = await response.json();
-        if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
-          throw new Error("manifest response was not a JSON object");
-        }
-        return manifest as Record<string, unknown>;
-      }
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+async function fetchManifest(url: string): Promise<Record<string, unknown>> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`GET ${url} returned HTTP ${response.status}`);
   }
-
-  throw new Error(lastError);
-}
-
-async function stopVite(child: ReturnType<typeof Bun.spawn>, status: Promise<number>): Promise<void> {
-  try {
-    child.kill("SIGTERM");
-  } catch {
-    // The child may have exited already after a startup failure.
+  const manifest: unknown = await response.json();
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
+    throw new Error("manifest response was not a JSON object");
   }
-  await status;
+  return manifest as Record<string, unknown>;
 }
 
 test("Vite dev serves the package-root extension manifest", async () => {
@@ -51,34 +30,27 @@ test("Vite dev serves the package-root extension manifest", async () => {
   const port = listener.port;
   listener.stop(true);
 
-  const child = Bun.spawn(
-    [
-      "node",
-      "node_modules/vite/bin/vite.js",
-      "--config",
-      "vite.config.ts",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--strictPort",
-    ],
-    {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
-      stdout: "ignore",
-      stderr: "inherit",
+  const server = await createServer({
+    configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
+    server: {
+      host: "127.0.0.1",
+      port,
+      strictPort: true,
     },
-  );
-  const status = child.exited;
+    optimizeDeps: {
+      noDiscovery: true,
+    },
+  });
 
   try {
-    const manifest = await waitForManifest(`http://127.0.0.1:${port}/ext.json`);
+    await server.listen();
+    const manifest = await fetchManifest(`http://127.0.0.1:${port}/ext.json`);
     assertEquals(manifest.identifier, "org.standardnotes.markdown-notes-plus");
     assertEquals(manifest.name, "Markdown Notes+");
     assertEquals(manifest.content_type, "SN|Component");
     assertEquals(manifest.area, "editor-editor");
     assertEquals(assertString(manifest.url, "manifest.url"), "http://10.0.2.2:5173/index.html");
   } finally {
-    await stopVite(child, status);
+    await server.close();
   }
 });
