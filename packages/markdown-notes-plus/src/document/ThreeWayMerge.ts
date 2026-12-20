@@ -86,8 +86,9 @@ function diffLines(base: Lines, target: Lines): LineDiff {
     let baseCount = 0;
     const lines: string[] = [];
 
-    while (idx < ops.length && ops[idx].type !== "equal") {
+    while (idx < ops.length) {
       const cur = ops[idx];
+      if (cur.type === "equal") break;
       if (cur.type === "delete") {
         baseCount++;
         currentBase = cur.baseIdx + 1;

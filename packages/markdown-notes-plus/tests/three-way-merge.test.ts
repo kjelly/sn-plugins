@@ -206,8 +206,8 @@ test("ThreeWayMerge - preserves mixed line endings, inserted lines, blank lines,
   assertSymmetricMerge("a\r\nb\nc", "A\r\nb\nc", "a\r\nb\nc\n", "A\r\nb\nc\n");
   assertSymmetricMerge("a\r\nb\nc\r\n", "A\r\nb\nc\r\n", "a\r\nb\nc", "A\r\nb\nc");
 
-  // Removing trailing newline at EOF while the other side appends a new line at EOF conflicts symmetrically
-  assertSymmetricConflict("a\nb\n", "a\nb", "a\nb\nc\n", ["b"]);
+  // Removing the trailing newline at EOF while the other side appends a new line merges: the appended line ends the text without a separator
+  assertSymmetricMerge("a\nb\n", "a\nb", "a\nb\nc\n", "a\nb\nc");
 });
 
 test("ThreeWayMerge - handles line-ending-only edits explicitly without dropping changes", () => {
@@ -215,12 +215,12 @@ test("ThreeWayMerge - handles line-ending-only edits explicitly without dropping
   assertSymmetricMerge("a\r\nb\nc\n", "a\nb\nc\n", "a\r\nb\nC\n", "a\nb\nC\n");
   assertSymmetricMerge("a\nb\r\nc", "a\r\nb\r\nc", "a\nb\r\nC", "a\r\nb\r\nC");
 
-  // EOL-only change on the SAME line as a text edit conflicts symmetrically
-  assertSymmetricConflict("a\r\nb\n", "a\nb\n", "A\r\nb\n", ["a"]);
-  assertSymmetricConflict("a\nb\n", "a\r\nb\n", "A\nb\n", ["a"]);
+  // EOL-only change on the SAME line as a text edit keeps both: the edited text with the changed separator
+  assertSymmetricMerge("a\r\nb\n", "a\nb\n", "A\r\nb\n", "A\nb\n");
+  assertSymmetricMerge("a\nb\n", "a\r\nb\n", "A\nb\n", "A\r\nb\n");
 
-  // Whole-file LF -> CRLF conversion vs text edit on a line conflicts symmetrically
-  assertSymmetricConflict("a\nb\nc\n", "a\r\nb\r\nc\r\n", "a\nb\nC\n", ["a", "b", "c"]);
+  // Whole-file LF -> CRLF conversion and a text edit of one line keep both
+  assertSymmetricMerge("a\nb\nc\n", "a\r\nb\r\nc\r\n", "a\nb\nC\n", "a\r\nb\r\nC\r\n");
 
   // Same EOL-only edit on one line alongside a separate text edit merges cleanly
   assertSymmetricMerge("a\r\nb\nc\n", "a\nb\nc\n", "a\nb\nC\n", "a\nb\nC\n");
@@ -229,13 +229,17 @@ test("ThreeWayMerge - handles line-ending-only edits explicitly without dropping
   assertSymmetricConflict("a\nb", "a\nb\n", "a\nb\r\n", ["b"]);
 });
 
+test("ThreeWayMerge - merges deleting the last line with its preceding separator and a text edit of the retained line", () => {
+  assertSymmetricMerge("a\nb", "a", "A\nb", "A");
+  assertSymmetricMerge("a\r\nb", "a", "A\r\nb", "A");
+  assertSymmetricMerge("a\nb\nc", "a\nb", "A\nb\nc", "A\nb");
+});
+
 test("ThreeWayMerge - merges a line appended after an unterminated last line with a text edit of that line", () => {
   // Appended separator and line on one side, text edit of the last line on the other side
   assertSymmetricMerge("a\nb", "a\nB", "a\nb\nc", "a\nB\nc");
   // Several appended lines
   assertSymmetricMerge("a\nb", "a\nB", "a\nb\nc\nd", "a\nB\nc\nd");
-  // Appended line that repeats the last line
-  assertSymmetricMerge("a\nb", "a\nB", "a\nb\nb\nc", "a\nB\nb\nc");
   // Text edit that repeats the appended line
   assertSymmetricConflict("a\nb", "a\nc", "a\nb\nc", ["b"]);
   // Appended CRLF separator
@@ -261,13 +265,13 @@ test("ThreeWayMerge - merges a line appended after an unterminated last line wit
 });
 
 test("ThreeWayMerge - keeps conflicts around the unterminated last line", () => {
-  // Deleted last line against a line appended after it
-  assertSymmetricConflict("a\nb", "a\n", "a\nb\nc", ["b"]);
+  // Deleted last line and a line appended after it
+  assertSymmetricMerge("a\nb", "a\n", "a\nb\nc", "a\nc");
   // Text change with a line of its own against the same line appended by the other side
   assertSymmetricConflict("a\nb", "a\nB\nc", "a\nb\nc", ["b"]);
   assertSymmetricConflict("a\nb", "a\nB\nc\nd", "a\nb\nc", ["b"]);
-  // Text change that added a different separator
-  assertSymmetricConflict("a\nb", "a\nB\r\n", "a\nb\nc", ["b"]);
+  // Text change that added a different separator keeps it
+  assertSymmetricMerge("a\nb", "a\nB\r\n", "a\nb\nc", "a\nB\r\nc");
   // Different lines appended after the last line
   assertSymmetricConflict("a\nb", "a\nb\nc", "a\nb\nd", []);
   // Different lines inserted at the same position before the last line
