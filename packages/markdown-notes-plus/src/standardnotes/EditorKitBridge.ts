@@ -191,11 +191,9 @@ export class EditorKitBridge {
           this.cancelRecurringEvaluation();
           this.document.setLocked(true);
         } else {
-          const hadPendingRemote = this.document.pendingRemote !== undefined;
           this.document.setLocked(false);
-          if (hadPendingRemote && this.document.pendingRemote === undefined && this.document.dirty) {
-            this.scheduleSave(this.document.text);
-          }
+          // Resume the save interrupted by the lock once no conflict is pending.
+          if (this.document.dirty && this.document.pendingRemote === undefined) this.scheduleSave(this.document.text);
         }
         this.onHostChange();
       },

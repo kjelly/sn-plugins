@@ -1070,6 +1070,38 @@ test("EditorKitBridge - genuine conflict received while locked stays conflicted 
   assertEquals(harness.saves.length, 0);
 });
 
+test("EditorKitBridge - lock and unlock within the save debounce resume the interrupted save (issue #3)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-3-unlock-resumes-save");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+  // A metadata-only lock and unlock carries no remote text.
+  await harness.delegate.onNoteLockToggle?.(true);
+  assertEquals(harness.bridge.flush(), false);
+  await harness.delegate.onNoteLockToggle?.(false);
+
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 1);
+  assertEquals(harness.saves[0].text, "L\nb");
+});
+
+test("EditorKitBridge - unlock within the save debounce lets the closing flush send the interrupted edit (issue #3)", async () => {
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, "a\nb", "note-issue-3-unlock-flushes-save");
+
+  assert(harness.document.applyLocal("L\nb"), "apply local edit");
+  harness.bridge.notifyLocalChange("L\nb");
+  await harness.delegate.onNoteLockToggle?.(true);
+  await harness.delegate.onNoteLockToggle?.(false);
+
+  assertEquals(harness.bridge.flush(), true);
+  assertEquals(harness.saves.length, 1);
+  assertEquals(harness.saves[0].text, "L\nb");
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 1);
+});
+
 test("SourceLinks - detects inline link [text](url)", () => {
   const line = "Check out [Standard Notes](https://standardnotes.com) for details";
   // Inside [Standard Notes]
