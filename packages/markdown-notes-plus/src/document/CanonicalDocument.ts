@@ -14,7 +14,60 @@ export type DocumentListener = (state: DocumentState, transition?: DocumentTrans
 export type ReceiveRemoteResult = "initialized" | "merged" | "conflicted";
 export type DocumentToken = { readonly instanceId: string; readonly revision: number };
 
-type HistoryEntry = { from: string; to: string; changeSet?: TextChangeSet; inverseChangeSet?: TextChangeSet };
+export const MAX_HISTORY_ENTRIES = 200;
+export const MAX_HISTORY_CHARS = 2 * 1024 * 1024;
+
+type HistoryEntry = {
+  start: number;
+  removed: string;
+  inserted: string;
+  retainedChars: number;
+  changeSet?: TextChangeSet;
+  inverseChangeSet?: TextChangeSet;
+};
+
+const DETACH_CHUNK_SIZE = 4096;
+
+function detachSlice(source: string, start: number, end: number): string {
+  if (end <= start) return "";
+  if (start === 0 && end === source.length) return source;
+  const slice = source.slice(start, end);
+  if (slice.length <= 12) return slice;
+  // Copy UTF-16 code units so JS engines cannot pin the full parent string via a sliced string.
+  let detached = "";
+  for (let offset = 0; offset < slice.length; offset += DETACH_CHUNK_SIZE) {
+    const chunkLength = Math.min(DETACH_CHUNK_SIZE, slice.length - offset);
+    const codes = new Array<number>(chunkLength);
+    for (let index = 0; index < chunkLength; index += 1) {
+      codes[index] = slice.charCodeAt(offset + index);
+    }
+    detached += String.fromCharCode(...codes);
+  }
+  return detached;
+}
+
+function createHistoryEntry(from: string, to: string, changeSet?: TextChangeSet): HistoryEntry {
+  const minLength = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < minLength && from.charCodeAt(start) === to.charCodeAt(start)) {
+    start += 1;
+  }
+  let fromEnd = from.length;
+  let toEnd = to.length;
+  while (fromEnd > start && toEnd > start && from.charCodeAt(fromEnd - 1) === to.charCodeAt(toEnd - 1)) {
+    fromEnd -= 1;
+    toEnd -= 1;
+  }
+  const removed = detachSlice(from, start, fromEnd);
+  const inserted = detachSlice(to, start, toEnd);
+  return {
+    start,
+    removed,
+    inserted,
+    retainedChars: removed.length + inserted.length,
+    ...(changeSet ? { changeSet, inverseChangeSet: invertTextChangeSet(changeSet) } : {}),
+  };
+}
 
 let nextDocumentInstanceId = 1;
 
@@ -24,6 +77,7 @@ export class CanonicalDocument {
   private baseText: string;
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
+  private undoChars = 0;
   private listeners = new Set<DocumentListener>();
   private readonly instanceId = `canonical-${nextDocumentInstanceId++}`;
   private revision = 0;
@@ -55,6 +109,7 @@ export class CanonicalDocument {
     this.state = { ...this.state, text, dirty: false, pendingRemote: undefined, resetGeneration };
     this.undoStack = [];
     this.redoStack = [];
+    this.undoChars = 0;
     this.emit({ kind: "initialize", resetGeneration });
   }
 
@@ -73,12 +128,11 @@ export class CanonicalDocument {
     const exact = changeSet && changeSet.oldLength === this.text.length && changeSet.newLength === text.length
       ? createTextChangeSet(changeSet.oldLength, changeSet.newLength, changeSet.changes)
       : undefined;
-    this.undoStack.push({
-      from: this.text,
-      to: text,
-      ...(exact ? { changeSet: exact, inverseChangeSet: invertTextChangeSet(exact) } : {}),
-    });
+    const entry = createHistoryEntry(this.text, text, exact);
+    this.undoStack.push(entry);
+    this.undoChars += entry.retainedChars;
     this.redoStack = [];
+    this.evictOldestUndoEntries();
     this.revision += 1;
     this.state = { ...this.state, text, dirty: true };
     this.emit({ kind: "apply", ...(exact ? { changeSet: exact } : {}) });
@@ -151,9 +205,11 @@ export class CanonicalDocument {
   undo(): boolean {
     if (this.locked || this.undoStack.length === 0) return false;
     const entry = this.undoStack.pop()!;
+    this.undoChars -= entry.retainedChars;
     this.redoStack.push(entry);
+    const nextText = this.text.slice(0, entry.start) + entry.removed + this.text.slice(entry.start + entry.inserted.length);
     this.revision += 1;
-    this.state = { ...this.state, text: entry.from, dirty: true };
+    this.state = { ...this.state, text: nextText, dirty: true };
     this.emit({ kind: "undo", ...(entry.inverseChangeSet ? { changeSet: entry.inverseChangeSet } : {}) });
     return true;
   }
@@ -162,10 +218,26 @@ export class CanonicalDocument {
     if (this.locked || this.redoStack.length === 0) return false;
     const entry = this.redoStack.pop()!;
     this.undoStack.push(entry);
+    this.undoChars += entry.retainedChars;
+    const nextText = this.text.slice(0, entry.start) + entry.inserted + this.text.slice(entry.start + entry.removed.length);
     this.revision += 1;
-    this.state = { ...this.state, text: entry.to, dirty: true };
+    this.state = { ...this.state, text: nextText, dirty: true };
     this.emit({ kind: "redo", ...(entry.changeSet ? { changeSet: entry.changeSet } : {}) });
     return true;
+  }
+
+  private evictOldestUndoEntries(): void {
+    let dropCount = 0;
+    while (
+      this.undoStack.length - dropCount > MAX_HISTORY_ENTRIES ||
+      (this.undoStack.length - dropCount > 1 && this.undoChars > MAX_HISTORY_CHARS)
+    ) {
+      this.undoChars -= this.undoStack[dropCount].retainedChars;
+      dropCount += 1;
+    }
+    if (dropCount > 0) {
+      this.undoStack.splice(0, dropCount);
+    }
   }
 
   private emit(transition?: DocumentTransition): void { for (const listener of this.listeners) listener(this.snapshot(), transition); }
