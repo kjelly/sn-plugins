@@ -229,6 +229,12 @@ test("ThreeWayMerge - handles line-ending-only edits explicitly without dropping
   assertSymmetricConflict("a\nb", "a\nb\n", "a\nb\r\n", ["b"]);
 });
 
+test("ThreeWayMerge - merges the separators of each line of an equal-length replacement", () => {
+  assertSymmetricMerge("a\nb\nc\n", "a\r\nb\r\nc\r\n", "A\nB\nc\n", "A\r\nB\r\nc\r\n");
+  assertSymmetricMerge("a\nb\nc", "a\r\nb\r\nc", "A\nB\nc", "A\r\nB\r\nc");
+  assertSymmetricMerge("a\nb\nc\n", "a\nb\r\nc\n", "A\nB\nC\n", "A\nB\r\nC\n");
+});
+
 test("ThreeWayMerge - merges deleting the last line with its preceding separator and a text edit of the retained line", () => {
   assertSymmetricMerge("a\nb", "a", "A\nb", "A");
   assertSymmetricMerge("a\r\nb", "a", "A\r\nb", "A");
@@ -270,8 +276,8 @@ test("ThreeWayMerge - keeps conflicts around the unterminated last line", () => 
   // Text change with a line of its own against the same line appended by the other side
   assertSymmetricConflict("a\nb", "a\nB\nc", "a\nb\nc", ["b"]);
   assertSymmetricConflict("a\nb", "a\nB\nc\nd", "a\nb\nc", ["b"]);
-  // Text change that added a different separator keeps it
-  assertSymmetricMerge("a\nb", "a\nB\r\n", "a\nb\nc", "a\nB\r\nc");
+  // Text change that added a different separator
+  assertSymmetricConflict("a\nb", "a\nB\r\n", "a\nb\nc", ["b"]);
   // Different lines appended after the last line
   assertSymmetricConflict("a\nb", "a\nb\nc", "a\nb\nd", []);
   // Different lines inserted at the same position before the last line

@@ -215,17 +215,18 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
     // The final separator is no line of its own: a change that removes it stands on the last real line it replaced.
     const replaced = chunk.baseCount > 0 && base.lines[chunk.baseStart + chunk.baseCount - 1] === "" ? chunk.baseCount - 1 : chunk.baseCount;
     const last = chunk.lines.length - 1;
+    // A replacement with as many lines as it replaced maps each line to the base line at the same offset; otherwise only its last line stands on the last base line it replaced.
+    const sameCount = replaced > 0 && chunk.lines.filter((line) => line !== "").length === replaced;
     for (let k = 0; k <= last; k++) {
       const line = chunk.lines[k];
       if (line === "") {
         trailing = true;
         continue;
       }
-      if (k < last || replaced === 0) {
+      if (!sameCount && (k < last || replaced === 0)) {
         emit(line, -1);
       } else {
-        // The last line of a change stands where the last base line it replaced stood.
-        const index = chunk.baseStart + replaced - 1;
+        const index = chunk.baseStart + (sameCount ? k : replaced - 1);
         const own = lineEnding(line);
         const kept = (isLocal ? remoteDiff : localDiff).endings[index];
         emit(line, index, isLocal ? own : kept, isLocal ? kept : own, isLocal ? "local" : "remote");
