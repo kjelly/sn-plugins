@@ -98,6 +98,33 @@ function arraysEqual(a: string[], b: string[]): boolean {
   return true;
 }
 
+/** Splits text into lines while keeping each line's trailing LF or CRLF separator attached. */
+function splitLinesWithEndings(text: string): string[] {
+  if (text.length === 0) return [];
+  const lines: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      lines.push(text.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (start < text.length) {
+    lines.push(text.slice(start));
+  }
+  return lines;
+}
+
+function stripLineEnding(line: string): string {
+  if (line.endsWith("\r\n")) return line.slice(0, -2);
+  if (line.endsWith("\n")) return line.slice(0, -1);
+  return line;
+}
+
+function endsWithoutNewline(chunk: DiffChunk): boolean {
+  return chunk.lines.length > 0 && !chunk.lines[chunk.lines.length - 1].endsWith("\n");
+}
+
 export function threeWayMerge(base: string, local: string, remote: string): MergeResult {
   if (local === remote) {
     return { success: true, text: local };
@@ -109,10 +136,9 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
     return { success: true, text: local };
   }
 
-  const newline = base.includes("\r\n") || local.includes("\r\n") || remote.includes("\r\n") ? "\r\n" : "\n";
-  const baseLines = base.length === 0 ? [] : base.split(/\r?\n/);
-  const localLines = local.length === 0 ? [] : local.split(/\r?\n/);
-  const remoteLines = remote.length === 0 ? [] : remote.split(/\r?\n/);
+  const baseLines = splitLinesWithEndings(base);
+  const localLines = splitLinesWithEndings(local);
+  const remoteLines = splitLinesWithEndings(remote);
 
   const localChunks = diffLines(baseLines, localLines);
   const remoteChunks = diffLines(baseLines, remoteLines);
@@ -163,8 +189,13 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
     }
 
     const bothPureInsert = lChunk.baseCount === 0 && rChunk.baseCount === 0;
-    const lBeforeR = bothPureInsert ? lChunk.baseStart < rChunk.baseStart : lEnd <= rChunk.baseStart;
-    const rBeforeL = bothPureInsert ? rChunk.baseStart < lChunk.baseStart : rEnd <= lChunk.baseStart;
+    // Do not place a chunk that ends without a newline before a later chunk, or the adjacent lines would be glued together.
+    const lBeforeR =
+      !endsWithoutNewline(lChunk) &&
+      (bothPureInsert ? lChunk.baseStart < rChunk.baseStart : lEnd <= rChunk.baseStart);
+    const rBeforeL =
+      !endsWithoutNewline(rChunk) &&
+      (bothPureInsert ? rChunk.baseStart < lChunk.baseStart : rEnd <= lChunk.baseStart);
 
     if (lBeforeR) {
       applyChunk(lChunk);
@@ -180,11 +211,11 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
 
     const overlapBaseStart = Math.min(lChunk.baseStart, rChunk.baseStart);
     const overlapBaseEnd = Math.max(lEnd, rEnd);
-    const conflictBase = baseLines.slice(overlapBaseStart, overlapBaseEnd);
+    const conflictBase = baseLines.slice(overlapBaseStart, overlapBaseEnd).map(stripLineEnding);
     conflicts.push({
       base: conflictBase,
-      local: lChunk.lines,
-      remote: rChunk.lines,
+      local: lChunk.lines.map(stripLineEnding),
+      remote: rChunk.lines.map(stripLineEnding),
     });
     return { success: false, conflicts };
   }
@@ -195,6 +226,6 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
 
   return {
     success: true,
-    text: mergedLines.join(newline),
+    text: mergedLines.join(""),
   };
 }

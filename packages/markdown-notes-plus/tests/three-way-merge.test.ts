@@ -147,3 +147,84 @@ test("ThreeWayMerge - merges adjacent non-overlapping edits symmetrically", () =
     assertEquals(result.text, "a\nL\nR\nc");
   }
 });
+
+function assertSymmetricMerge(base: string, local: string, remote: string, expected: string): void {
+  for (const [lhs, rhs] of [[local, remote], [remote, local]] as const) {
+    const result = threeWayMerge(base, lhs, rhs);
+    assertEquals(result.success, true);
+    assertEquals(result.text, expected);
+  }
+}
+
+test("ThreeWayMerge - preserves untouched LF when another line uses CRLF (issue #9)", () => {
+  assertSymmetricMerge("a\r\nb\nc", "A\r\nb\nc", "a\r\nb\nC", "A\r\nb\nC");
+});
+
+test("ThreeWayMerge - preserves pure LF and pure CRLF with and without trailing newline", () => {
+  // Pure LF with trailing newline
+  assertSymmetricMerge("a\nb\nc\n", "A\nb\nc\n", "a\nb\nC\n", "A\nb\nC\n");
+  // Pure LF without trailing newline
+  assertSymmetricMerge("a\nb\nc", "A\nb\nc", "a\nb\nC", "A\nb\nC");
+  // Pure CRLF with trailing newline
+  assertSymmetricMerge("a\r\nb\r\nc\r\n", "A\r\nb\r\nc\r\n", "a\r\nb\r\nC\r\n", "A\r\nb\r\nC\r\n");
+  // Pure CRLF without trailing newline
+  assertSymmetricMerge("a\r\nb\r\nc", "A\r\nb\r\nc", "a\r\nb\r\nC", "A\r\nb\r\nC");
+});
+
+test("ThreeWayMerge - preserves mixed line endings, inserted lines, blank lines, and trailing newlines", () => {
+  // Mixed LF/CRLF untouched lines + insertions at head, middle, and tail (base with trailing newline)
+  assertSymmetricMerge(
+    "head\r\nmid\nlast\r\n",
+    "new-head\nhead\r\nmid\nlast\r\n",
+    "head\r\nnew-mid\r\nmid\nlast\r\nnew-tail\n",
+    "new-head\nhead\r\nnew-mid\r\nmid\nlast\r\nnew-tail\n",
+  );
+
+  // Insertions at head, middle, and tail when base has no trailing newline
+  assertSymmetricMerge(
+    "head\r\nmid\nlast",
+    "new-head\r\nhead\r\nmid\nlast",
+    "head\r\nnew-mid\nmid\nlast-updated",
+    "new-head\r\nhead\r\nnew-mid\nmid\nlast-updated",
+  );
+  assertSymmetricMerge(
+    "head\r\nmid\nlast",
+    "new-head\nhead\r\nmid\nlast",
+    "head\r\nmid\nlast\nnew-tail",
+    "new-head\nhead\r\nmid\nlast\nnew-tail",
+  );
+
+  // Blank lines (\n and \r\n) preserved untouched and when inserted
+  assertSymmetricMerge(
+    "a\r\n\r\nb\n\nc\r\n",
+    "A\r\n\r\n\nb\n\nc\r\n",
+    "a\r\n\r\nb\n\n\r\nC\r\n",
+    "A\r\n\r\n\nb\n\n\r\nC\r\n",
+  );
+
+  // Adding or removing a trailing newline on one side while editing an earlier line on the other side
+  assertSymmetricMerge("a\r\nb\nc", "A\r\nb\nc", "a\r\nb\nc\n", "A\r\nb\nc\n");
+  assertSymmetricMerge("a\r\nb\nc\r\n", "A\r\nb\nc\r\n", "a\r\nb\nc", "A\r\nb\nc");
+
+  // Removing trailing newline at EOF while the other side appends a new line at EOF conflicts symmetrically
+  assertSymmetricConflict("a\nb\n", "a\nb", "a\nb\nc\n", ["b"]);
+});
+
+test("ThreeWayMerge - handles line-ending-only edits explicitly without dropping changes", () => {
+  // EOL-only change on one line + text edit on a different line merges cleanly
+  assertSymmetricMerge("a\r\nb\nc\n", "a\nb\nc\n", "a\r\nb\nC\n", "a\nb\nC\n");
+  assertSymmetricMerge("a\nb\r\nc", "a\r\nb\r\nc", "a\nb\r\nC", "a\r\nb\r\nC");
+
+  // EOL-only change on the SAME line as a text edit conflicts symmetrically
+  assertSymmetricConflict("a\r\nb\n", "a\nb\n", "A\r\nb\n", ["a"]);
+  assertSymmetricConflict("a\nb\n", "a\r\nb\n", "A\nb\n", ["a"]);
+
+  // Whole-file LF -> CRLF conversion vs text edit on a line conflicts symmetrically
+  assertSymmetricConflict("a\nb\nc\n", "a\r\nb\r\nc\r\n", "a\nb\nC\n", ["a", "b", "c"]);
+
+  // Same EOL-only edit on one line alongside a separate text edit merges cleanly
+  assertSymmetricMerge("a\r\nb\nc\n", "a\nb\nc\n", "a\nb\nC\n", "a\nb\nC\n");
+
+  // Different trailing newline additions at EOF conflict symmetrically
+  assertSymmetricConflict("a\nb", "a\nb\n", "a\nb\r\n", ["b"]);
+});
