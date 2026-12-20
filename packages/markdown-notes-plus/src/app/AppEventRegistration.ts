@@ -58,7 +58,8 @@ export type BridgeSaveTarget = {
 export class BridgeSaveRegistrar {
   private generation = 0;
 
-  constructor(private readonly defer: (task: () => void) => void = queueMicrotask) {}
+  // queueMicrotask must be called detached from the registrar; a bare method reference throws "Illegal invocation" in browsers.
+  constructor(private readonly defer: (task: () => void) => void = (task) => queueMicrotask(task)) {}
 
   register(bridge: BridgeSaveTarget, host: BridgeSaveEventHost): () => void {
     const generation = ++this.generation;
