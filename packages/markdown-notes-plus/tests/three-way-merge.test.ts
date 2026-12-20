@@ -490,3 +490,23 @@ test("ThreeWayMerge - a terminal empty line can become an internal blank line", 
   assertSymmetricMerge("a\n", "a\n\nb", "A\n", "A\n\nb");
   assertSymmetricMerge("a\n", "a\n\r\nb", "A\n", "A\n\r\nb");
 });
+
+test("ThreeWayMerge - keeps an edit/delete conflict when a repeated line aligns ambiguously", () => {
+  const base = "- [ ] Backup\n- [ ] Review";
+  const local = "- [x] Backup\n- [ ] Review\n- [ ] Backup";
+  const remote = "- [ ] Review";
+
+  for (const [lhs, rhs] of [[local, remote], [remote, local]] as const) {
+    const result = threeWayMerge(base, lhs, rhs);
+    assertEquals(result.success, false);
+    assertEquals(result.reason, "conflict");
+    assertEquals(result.text, undefined);
+  }
+});
+
+test("ThreeWayMerge - an ambiguous alignment never changes a merge that does not depend on it", () => {
+  // Both alignments of the repeated line give this result, so it is kept.
+  const result = threeWayMerge("a\nb\na", "a\nb\na\nc", "z\na\nb\na");
+  assertEquals(result.success, true);
+  assertEquals(result.text, "z\na\nb\na\nc");
+});

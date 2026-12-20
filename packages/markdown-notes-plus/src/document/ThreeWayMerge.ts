@@ -32,7 +32,7 @@ interface Lines {
 const MAX_DIFF_EDIT_DISTANCE = 2048;
 const MAX_DIFF_WORK = 4_000_000;
 
-/** Finds the lines two texts share. Returns, for each line of `a`, the index of the line of `b` it is matched with, or -1, or null when the diff exceeds its budget. Only the common start is trimmed; matchLines runs it on reversed texts, so that is the end of the originals. */
+/** Finds the lines two texts share. Returns, for each line of `a`, the index of the line of `b` it is matched with, or -1, or null when the diff exceeds its budget. Only the common start is trimmed. */
 function matchLinesForward(a: string[], b: string[]): Int32Array | null {
   const matches = new Int32Array(a.length).fill(-1);
 
@@ -129,8 +129,9 @@ function matchLinesForward(a: string[], b: string[]): Int32Array | null {
   return matches;
 }
 
-/** Matches duplicate lines to their latest counterpart, as a backward LCS would. Matching the earliest duplicate instead could place an edit away from the line another side edited and hide an overlap. */
-function matchLines(a: string[], b: string[]): Int32Array | null {
+/** Aligns by the earliest matches, or by the latest ones when `latest` is set. A repeated line, or lines that could swap places, can be aligned in more than one way with the same number of matches. */
+function matchLines(a: string[], b: string[], latest: boolean): Int32Array | null {
+  if (!latest) return matchLinesForward(a, b);
   const reversed = matchLinesForward([...a].reverse(), [...b].reverse());
   if (reversed === null) return null;
   const matches = new Int32Array(a.length).fill(-1);
@@ -142,8 +143,8 @@ function matchLines(a: string[], b: string[]): Int32Array | null {
 }
 
 /** Finds the changes by line text, or null when the diff exceeds its budget. Separators take no part in it, so they never turn an untouched line into a changed one. */
-function diffLines(base: Lines, target: Lines): LineDiff | null {
-  const matches = matchLines(base.texts, target.texts);
+function diffLines(base: Lines, target: Lines, latest: boolean): LineDiff | null {
+  const matches = matchLines(base.texts, target.texts, latest);
   if (matches === null) return null;
 
   const endings: (string | undefined)[] = new Array(base.lines.length).fill(undefined);
@@ -203,35 +204,7 @@ function lineEnding(line: string): string {
   return "";
 }
 
-/**
- * Merges two changes of a text by line. Lines are matched and merged by their text alone, and a final separator is an empty line of its own, so that lines added after it and its removal are ordinary insertions and deletions.
- * Each line keeps its own separator. The separator after a merged line comes from the side that changed it, or from the base when neither side did. Two sides that give a line different separators conflict, as do a side that removed the final separator and a side that changed it.
- * Replacements occupy half-open base ranges. Insertions occupy a gap between lines.
- */
-export function threeWayMerge(baseText: string, localText: string, remoteText: string): MergeResult {
-  if (localText === remoteText) {
-    return { success: true, text: localText };
-  }
-  if (localText === baseText) {
-    return { success: true, text: remoteText };
-  }
-  if (remoteText === baseText) {
-    return { success: true, text: localText };
-  }
-
-  const base = splitLines(baseText);
-  const local = splitLines(localText);
-  const remote = splitLines(remoteText);
-  const localDiff = diffLines(base, local);
-  const remoteDiff = localDiff === null ? null : diffLines(base, remote);
-  if (localDiff === null || remoteDiff === null) {
-    // Too large to align within budget: keep both sides whole for the user to resolve.
-    return {
-      success: false,
-      reason: "budget-exceeded",
-      conflicts: [{ base: base.texts, local: local.texts, remote: remote.texts }],
-    };
-  }
+function mergeAligned(base: Lines, localDiff: LineDiff, remoteDiff: LineDiff): MergeResult {
   const localChunks = localDiff.chunks;
   const remoteChunks = remoteDiff.chunks;
 
@@ -417,3 +390,52 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
   }
   return { success: true, text };
 }
+
+/**
+ * Merges two changes of a text by line. Lines are matched and merged by their text alone, and a final separator is an empty line of its own, so that lines added after it and its removal are ordinary insertions and deletions.
+ * Each line keeps its own separator. The separator after a merged line comes from the side that changed it, or from the base when neither side did. Two sides that give a line different separators conflict, as do a side that removed the final separator and a side that changed it.
+ * Replacements occupy half-open base ranges. Insertions occupy a gap between lines.
+ */
+export function threeWayMerge(baseText: string, localText: string, remoteText: string): MergeResult {
+  if (localText === remoteText) {
+    return { success: true, text: localText };
+  }
+  if (localText === baseText) {
+    return { success: true, text: remoteText };
+  }
+  if (remoteText === baseText) {
+    return { success: true, text: localText };
+  }
+
+  const base = splitLines(baseText);
+  const local = splitLines(localText);
+  const remote = splitLines(remoteText);
+
+  // Which of several equal alignments a diff picks is arbitrary, and a merge that depends on it can drop an edit without a conflict. So merge under both the earliest and the latest alignment and accept only a result both agree on.
+  const results: MergeResult[] = [];
+  for (const latest of [false, true]) {
+    const localDiff = diffLines(base, local, latest);
+    const remoteDiff = localDiff === null ? null : diffLines(base, remote, latest);
+    if (localDiff === null || remoteDiff === null) {
+      // Too large to align within budget: keep both sides whole for the user to resolve.
+      return {
+        success: false,
+        reason: "budget-exceeded",
+        conflicts: [{ base: base.texts, local: local.texts, remote: remote.texts }],
+      };
+    }
+    results.push(mergeAligned(base, localDiff, remoteDiff));
+  }
+
+  const [byEarliest, byLatest] = results;
+  if (byEarliest.success && byLatest.success && byEarliest.text === byLatest.text) return byEarliest;
+  // A conflict of either alignment stands. Two different merges are a conflict over the whole text.
+  return (
+    results.find((result) => !result.success) ?? {
+      success: false,
+      reason: "conflict",
+      conflicts: [{ base: base.texts, local: local.texts, remote: remote.texts }],
+    }
+  );
+}
+
