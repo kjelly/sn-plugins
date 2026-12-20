@@ -148,6 +148,167 @@ test("ThreeWayMerge - merges adjacent non-overlapping edits symmetrically", () =
   }
 });
 
+test("ThreeWayMerge - merges 10,000-line documents with non-overlapping head/tail and scattered middle edits", () => {
+  const rows = Array.from({ length: 10_000 }, (_, i) => `row${i}`);
+  const base = rows.join("\n");
+
+  const headTail = threeWayMerge(base, `L\n${base}`, `${base}\nR`);
+  assertEquals(headTail.success, true);
+  assertEquals(headTail.text, `L\n${base}\nR`);
+
+  const localLines = [...rows];
+  const remoteLines = [...rows];
+  const expectedLines = [...rows];
+  for (const idx of [100, 2000, 4000]) {
+    localLines[idx] = `${rows[idx]} (local)`;
+    expectedLines[idx] = `${rows[idx]} (local)`;
+  }
+  for (const idx of [150, 2500, 4500]) {
+    remoteLines[idx] = `${rows[idx]} (remote)`;
+    expectedLines[idx] = `${rows[idx]} (remote)`;
+  }
+
+  const scattered = threeWayMerge(base, localLines.join("\n"), remoteLines.join("\n"));
+  assertEquals(scattered.success, true);
+  assertEquals(scattered.text, expectedLines.join("\n"));
+});
+
+test("ThreeWayMerge - detects overlapping conflict inside long document with shared prefix and suffix", () => {
+  const rows = Array.from({ length: 10_000 }, (_, i) => `row${i}`);
+  const localLines = [...rows];
+  const remoteLines = [...rows];
+
+  localLines.splice(5000, 2, "local-a");
+  remoteLines.splice(5001, 1, "remote-b");
+
+  const result = threeWayMerge(rows.join("\n"), localLines.join("\n"), remoteLines.join("\n"));
+  assertEquals(result.success, false);
+  assertEquals(result.reason, "conflict");
+  assertEquals(result.text, undefined);
+  assertEquals(result.conflicts?.length, 1);
+  assertEquals(result.conflicts?.[0]?.base, ["row5000", "row5001"]);
+});
+
+test("ThreeWayMerge - handles duplicate lines accurately for non-overlapping, conflicting, and blank-line edits", () => {
+  const dupBase = ["- [ ] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n");
+  const dupLocal = ["- [x] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n");
+  const dupRemote = ["- [ ] item", "sep", "- [ ] item", "sep", "- [x] item"].join("\n");
+  const nonOverlapping = threeWayMerge(dupBase, dupLocal, dupRemote);
+  assertEquals(nonOverlapping.success, true);
+  assertEquals(nonOverlapping.text, ["- [x] item", "sep", "- [ ] item", "sep", "- [x] item"].join("\n"));
+
+  const dupConflict = threeWayMerge(
+    dupBase,
+    ["- [x] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n"),
+    ["- [~] item", "sep", "- [ ] item", "sep", "- [ ] item"].join("\n"),
+  );
+  assertEquals(dupConflict.success, false);
+  assertEquals(dupConflict.reason, "conflict");
+  assertEquals(dupConflict.conflicts?.[0]?.base, ["- [ ] item"]);
+
+  const blankBase = "a\n\nb\n\nc";
+  const blankLocal = "a\n\n\nb\n\nc";
+  const blankRemote = "a\n\nb\nc";
+  const blankMerged = threeWayMerge(blankBase, blankLocal, blankRemote);
+  assertEquals(blankMerged.success, true);
+  assertEquals(blankMerged.text, "a\n\n\nb\nc");
+});
+
+test("ThreeWayMerge - preserves LF, CRLF, mixed line endings, trailing newlines, and empty base semantics", () => {
+  // LF preserved
+  const lf = threeWayMerge("a\nb\nc\n", "a1\nb\nc\n", "a\nb\nc1\n");
+  assertEquals(lf.success, true);
+  assertEquals(lf.text, "a1\nb\nc1\n");
+
+  // CRLF preserved
+  const crlf = threeWayMerge("a\r\nb\r\nc\r\n", "L\r\na\r\nb\r\nc\r\n", "a\r\nb\r\nc\r\nR\r\n");
+  assertEquals(crlf.success, true);
+  assertEquals(crlf.text, "L\r\na\r\nb\r\nc\r\nR\r\n");
+
+  // Mixed LF / CRLF merges non-overlapping edits cleanly without false conflicts using CRLF
+  const mixed = threeWayMerge("a\nb\nc", "a1\nb\nc", "a\r\nb\r\nc1");
+  assertEquals(mixed.success, true);
+  assertEquals(mixed.text, "a1\r\nb\r\nc1");
+
+  // Trailing newline vs no trailing newline
+  const noTrailing = threeWayMerge("a\nb\nc", "a1\nb\nc", "a\nb\nc1");
+  assertEquals(noTrailing.success, true);
+  assertEquals(noTrailing.text, "a1\nb\nc1");
+
+  const trailingAddedOnRemote = threeWayMerge("a\nb", "a1\nb", "a\nb\n");
+  assertEquals(trailingAddedOnRemote.success, true);
+  assertEquals(trailingAddedOnRemote.text, "a1\nb\n");
+
+  // Empty base with non-empty local/remote
+  const emptyBaseSame = threeWayMerge("", "same\nline", "same\nline");
+  assertEquals(emptyBaseSame.success, true);
+  assertEquals(emptyBaseSame.text, "same\nline");
+
+  const emptyBaseConflict = threeWayMerge("", "local\nline", "remote\nline");
+  assertEquals(emptyBaseConflict.success, false);
+  assertEquals(emptyBaseConflict.reason, "conflict");
+});
+
+// Every other line is blank, so lines repeat and the alignment of two large texts is not unique.
+function rowsWithBlanks(prefix: string, count: number): string[] {
+  return Array.from({ length: count }, (_, i) => (i % 2 === 0 ? `${prefix}-${i}` : ""));
+}
+
+test("ThreeWayMerge - returns budget-exceeded with both sides preserved when a large alignment is not unique", () => {
+  const baseLines = rowsWithBlanks("base", 2500);
+  const rewrittenLines = rowsWithBlanks("rewritten", 2500);
+  const smallEditLines = [...baseLines];
+  smallEditLines[2498] = "small-edit-tail";
+
+  const base = baseLines.join("\n");
+  const rewritten = rewrittenLines.join("\n");
+  const smallEdit = smallEditLines.join("\n");
+
+  for (const [local, remote, localLines, remoteLines] of [
+    [rewritten, smallEdit, rewrittenLines, smallEditLines],
+    [smallEdit, rewritten, smallEditLines, rewrittenLines],
+  ] as const) {
+    const result = threeWayMerge(base, local, remote);
+    assertEquals(result.success, false);
+    assertEquals(result.reason, "budget-exceeded");
+    assertEquals(result.text, undefined);
+    assertEquals(result.conflicts?.length, 1);
+    assertEquals(result.conflicts?.[0]?.base, baseLines);
+    assertEquals(result.conflicts?.[0]?.local, localLines);
+    assertEquals(result.conflicts?.[0]?.remote, remoteLines);
+  }
+});
+
+test("ThreeWayMerge - merges large texts exactly when their lines are unique or their alignment is small", () => {
+  const rows = Array.from({ length: 5000 }, (_, i) => `row-${i}`);
+  const base = rows.join("\n");
+  const local = rows.map((row, i) => (i === 100 || i === 4900 ? `${row} local` : row)).join("\n");
+  const remote = rows.map((row, i) => (i === 2500 ? `${row} remote` : row)).join("\n");
+  const expected = rows.map((row, i) => (i === 100 || i === 4900 ? `${row} local` : i === 2500 ? `${row} remote` : row)).join("\n");
+  assertEquals(threeWayMerge(base, local, remote).text, expected);
+
+  // Blank lines repeat, but the changed part is small enough to align exactly.
+  const paragraphs = rowsWithBlanks("p", 5000);
+  const tailEdit = [...paragraphs];
+  tailEdit[4996] = "tail edit";
+  const headEdit = [...paragraphs];
+  headEdit[0] = "head edit";
+  const merged = [...tailEdit];
+  merged[0] = "head edit";
+  assertEquals(threeWayMerge(paragraphs.join("\n"), tailEdit.join("\n"), headEdit.join("\n")).text, merged.join("\n"));
+});
+
+test("ThreeWayMerge - keeps overlap when aligning duplicate lines", () => {
+  const base = "- [ ] task\n- [ ] task";
+  const local = "- [x] task\n- [ ] task\n- [ ] new";
+  const remote = "- [ ] urgent\n- [ ] task";
+
+  const result = threeWayMerge(base, local, remote);
+  assertEquals(result.success, false);
+  assertEquals(result.reason, "conflict");
+  assertEquals(result.text, undefined);
+});
+
 function assertSymmetricMerge(base: string, local: string, remote: string, expected: string): void {
   for (const [lhs, rhs] of [[local, remote], [remote, local]] as const) {
     const result = threeWayMerge(base, lhs, rhs);
@@ -348,4 +509,96 @@ test("ThreeWayMerge - independent edits preserve each line's own separator", () 
 test("ThreeWayMerge - a terminal empty line can become an internal blank line", () => {
   assertSymmetricMerge("a\n", "a\n\nb", "A\n", "A\n\nb");
   assertSymmetricMerge("a\n", "a\n\r\nb", "A\n", "A\n\r\nb");
+});
+
+test("ThreeWayMerge - keeps an edit/delete conflict when a repeated line aligns ambiguously", () => {
+  const base = "- [ ] Backup\n- [ ] Review";
+  const local = "- [x] Backup\n- [ ] Review\n- [ ] Backup";
+  const remote = "- [ ] Review";
+
+  for (const [lhs, rhs] of [[local, remote], [remote, local]] as const) {
+    const result = threeWayMerge(base, lhs, rhs);
+    assertEquals(result.success, false);
+    assertEquals(result.reason, "conflict");
+    assertEquals(result.text, undefined);
+  }
+});
+
+test("ThreeWayMerge - keeps an edit/delete conflict when a new copy of a line sits between repeated lines", () => {
+  for (const end of ["", "\n"]) {
+    const base = `- [ ] Backup\n- [ ] Review\n- [ ] Review${end}`;
+    const local = `- [x] Backup\n- [ ] Review\n- [ ] Backup\n- [ ] Review${end}`;
+    const remote = `- [ ] Review\n- [ ] Review${end}`;
+
+    for (const [lhs, rhs] of [[local, remote], [remote, local]] as const) {
+      const result = threeWayMerge(base, lhs, rhs);
+      assertEquals(result.success, false);
+      assertEquals(result.reason, "conflict");
+      assertEquals(result.text, undefined);
+    }
+  }
+});
+
+test("ThreeWayMerge - pairs repeated lines exactly as a longest common subsequence from the end", () => {
+  // Two lines can pair with the repeated one; the later base line takes it, so the edit of the first is its own change.
+  const result = threeWayMerge("a\nb\nc\nb", "a\nb\nb", "a\nx\nb\nc\nb");
+  assertEquals(result.success, true);
+  assertEquals(result.text, "a\nx\nb\nb");
+});
+
+test("ThreeWayMerge - keeps an edit near the end of a long text with repeated lines", () => {
+  const rows = Array.from({ length: 6000 }, (_, i) => (i % 3 === 2 ? "" : `row-${i}`));
+  const tailEdit = [...rows];
+  tailEdit[5997] = "tail edit";
+  const headEdit = [...rows];
+  headEdit[0] = "head edit";
+  const merged = [...tailEdit];
+  merged[0] = "head edit";
+  const result = threeWayMerge(rows.join("\n"), tailEdit.join("\n"), headEdit.join("\n"));
+  assertEquals(result.text, merged.join("\n"));
+});
+
+test("ThreeWayMerge - merges an edit with a large deletion or insertion on the other side", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  const base = rows.join("\n");
+  const firstFive = rows.slice(0, 5).join("\n");
+  const edited = ["edited", ...rows.slice(1)].join("\n");
+  const grown = [...rows, ...Array.from({ length: 300 }, (_, i) => `added ${i}`)].join("\n");
+
+  for (const end of ["", "\n"]) {
+    for (const [lhs, rhs] of [[firstFive, edited], [edited, firstFive]] as const) {
+      const result = threeWayMerge(base + end, lhs + end, rhs + end);
+      assertEquals(result.success, true);
+      assertEquals(result.text, ["edited", ...rows.slice(1, 5)].join("\n") + end);
+    }
+    for (const [lhs, rhs] of [[grown, edited], [edited, grown]] as const) {
+      const result = threeWayMerge(base + end, lhs + end, rhs + end);
+      assertEquals(result.success, true);
+      assertEquals(result.text, ["edited", ...rows.slice(1), ...Array.from({ length: 300 }, (_, i) => `added ${i}`)].join("\n") + end);
+    }
+  }
+});
+
+test("ThreeWayMerge - keeps both sides instead of throwing when the alignment table would be huge", () => {
+  const rows = Array.from({ length: 40_000 }, (_, i) => `row${i}`);
+  const added = Array.from({ length: 40_000 }, (_, i) => `added${i}`);
+  const base = rows.join("\n");
+  const prepended = ["edited", ...rows].join("\n");
+  const appended = [...rows, ...added].join("\n");
+
+  for (const [local, remote] of [[prepended, appended], [appended, prepended]] as const) {
+    const result = threeWayMerge(base, local, remote);
+    assertEquals(result.success, false);
+    assertEquals(result.reason, "budget-exceeded");
+    assertEquals(result.conflicts?.[0]?.local.length, local.split("\n").length);
+    assertEquals(result.conflicts?.[0]?.remote.length, remote.split("\n").length);
+  }
+});
+
+test("ThreeWayMerge - never throws for lopsided or very long texts", () => {
+  const lines = (count: number, prefix: string): string => Array.from({ length: count }, (_, i) => (i % 3 === 2 ? "" : `${prefix}${i % 7}`)).join("\n");
+  for (const [base, local, remote] of [[1, 50_000, 3], [50_000, 1, 3], [80_000, 40_000, 5], [40_000, 80_000, 5], [3, 70_000, 70_000], [70_000, 3, 70_000], [0, 10, 70_000]]) {
+    const result = threeWayMerge(lines(base, "b"), lines(local, "l"), lines(remote, "r"));
+    assertEquals(result.success || result.reason === "conflict" || result.reason === "budget-exceeded", true);
+  }
 });

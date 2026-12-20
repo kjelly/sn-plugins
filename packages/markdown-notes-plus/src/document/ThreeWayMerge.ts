@@ -8,6 +8,7 @@ export interface MergeResult {
   success: boolean;
   text?: string;
   conflicts?: MergeConflictHunk[];
+  reason?: "conflict" | "budget-exceeded";
 }
 
 interface DiffChunk {
@@ -28,79 +29,92 @@ interface Lines {
   texts: string[];
 }
 
-function computeLcsTable(a: string[], b: string[]): number[][] {
-  const matrix: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = 0; i < a.length; i++) {
-    for (let j = 0; j < b.length; j++) {
-      if (a[i] === b[j]) {
-        matrix[i + 1][j + 1] = matrix[i][j] + 1;
-      } else {
-        matrix[i + 1][j + 1] = Math.max(matrix[i + 1][j], matrix[i][j + 1]);
+/** The most table cells an alignment may fill. Beyond it the texts are kept whole for the user to resolve. */
+const MAX_ALIGNMENT_CELLS = 4_000_000;
+
+/**
+ * Pairs the lines of two texts, in order and with equal text. Returns, for each line of `a`, the index of the line of `b` it is paired with, or -1. Returns null when the alignment does not fit the budget.
+ * Repeated lines can be paired in several equally good ways, and a merge is only right if it uses the pairing the users' edits were made against. So the pairing is exact and fixed: a longest common subsequence whose ties are broken from the end, equal ends first and then an insertion over a deletion.
+ * Equal ends pair first, so the common end is trimmed. The table covers only the diagonals within reach of the edit distance, which grows until the pairing is certain, so a small change costs little however long the texts are.
+ */
+function matchLines(a: string[], b: string[]): Int32Array | null {
+  const matches = new Int32Array(a.length).fill(-1);
+
+  let suffix = 0;
+  while (suffix < a.length && suffix < b.length && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) {
+    matches[a.length - 1 - suffix] = b.length - 1 - suffix;
+    suffix++;
+  }
+  const n = a.length - suffix;
+  const m = b.length - suffix;
+  if (n === 0 || m === 0) return matches;
+  if (Math.min(n, m) > 0xffff) return null;
+
+  const widest = Math.max(n, m);
+  // The edit distance is at least the difference of the lengths, so the band must reach the end cell from the start.
+  for (let reach = Math.max(16, Math.abs(n - m)); ; reach *= 4) {
+    const band = Math.min(reach, widest);
+    // Row i holds the columns within `band` of the diagonal.
+    const first = (i: number): number => Math.max(0, i - band);
+    // Count the cells with plain numbers, which cannot overflow, and allocate nothing until they fit the budget.
+    let cells = 0;
+    for (let i = 0; i <= n; i++) {
+      cells += Math.min(m, i + band) - first(i) + 1;
+      if (cells > MAX_ALIGNMENT_CELLS) return null;
+    }
+    const rowStart = new Int32Array(n + 2);
+    for (let i = 0; i <= n; i++) {
+      rowStart[i + 1] = rowStart[i] + Math.min(m, i + band) - first(i) + 1;
+    }
+
+    const table = new Uint16Array(rowStart[n + 1]);
+    const get = (i: number, j: number): number => (j < first(i) || j > i + band ? 0 : table[rowStart[i] + j - first(i)]);
+    for (let i = 1; i <= n; i++) {
+      for (let j = Math.max(1, first(i)); j <= Math.min(m, i + band); j++) {
+        table[rowStart[i] + j - first(i)] = a[i - 1] === b[j - 1] ? get(i - 1, j - 1) + 1 : Math.max(get(i, j - 1), get(i - 1, j));
       }
     }
+
+    // Cells beyond the band are not computed. The pairing only reads cells next to a path of the edit distance, so it is exact when the band reaches one past it.
+    if (n + m - 2 * get(n, m) + 1 > band && band < widest) continue;
+
+    let i = n;
+    let j = m;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
+        matches[i - 1] = j - 1;
+        i--;
+        j--;
+      } else if (j > 0 && (i === 0 || get(i, j - 1) >= get(i - 1, j))) {
+        j--;
+      } else {
+        i--;
+      }
+    }
+    return matches;
   }
-  return matrix;
 }
 
-/** Finds the changes by line text. Separators take no part in it, so they never turn an untouched line into a changed one. */
-function diffLines(base: Lines, target: Lines): LineDiff {
-  const lcs = computeLcsTable(base.texts, target.texts);
+/** Finds the changes by line text, or null when the diff exceeds its budget. Separators take no part in it, so they never turn an untouched line into a changed one. */
+function diffLines(base: Lines, target: Lines): LineDiff | null {
+  const matches = matchLines(base.texts, target.texts);
+  if (matches === null) return null;
+
   const endings: (string | undefined)[] = new Array(base.lines.length).fill(undefined);
-
-  type DiffOp = { type: "equal"; baseIdx: number } | { type: "insert"; baseIdx: number; line: string } | { type: "delete"; baseIdx: number };
-  const ops: DiffOp[] = [];
-
-  let i = base.lines.length;
-  let j = target.lines.length;
-  while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && base.texts[i - 1] === target.texts[j - 1]) {
-      ops.push({ type: "equal", baseIdx: i - 1 });
-      endings[i - 1] = lineEnding(target.lines[j - 1]);
-      i--;
-      j--;
-    } else if (j > 0 && (i === 0 || lcs[i][j - 1] >= lcs[i - 1][j])) {
-      ops.push({ type: "insert", baseIdx: i, line: target.lines[j - 1] });
-      j--;
-    } else if (i > 0 && (j === 0 || lcs[i][j - 1] < lcs[i - 1][j])) {
-      ops.push({ type: "delete", baseIdx: i - 1 });
-      i--;
-    }
-  }
-  ops.reverse();
-
   const chunks: DiffChunk[] = [];
-  let currentBase = 0;
-  let idx = 0;
+  let baseNext = 0;
+  let targetNext = 0;
 
-  while (idx < ops.length) {
-    const op = ops[idx];
-    if (op.type === "equal") {
-      currentBase = op.baseIdx + 1;
-      idx++;
-      continue;
+  // A change is whatever lies between two matched lines; the end is matched with the lines past the texts.
+  for (let i = 0; i <= base.lines.length; i++) {
+    const j = i < base.lines.length ? matches[i] : target.lines.length;
+    if (j < 0) continue;
+    if (i > baseNext || j > targetNext) {
+      chunks.push({ baseStart: baseNext, baseCount: i - baseNext, lines: target.lines.slice(targetNext, j) });
     }
-
-    const chunkBaseStart = currentBase;
-    let baseCount = 0;
-    const lines: string[] = [];
-
-    while (idx < ops.length) {
-      const cur = ops[idx];
-      if (cur.type === "equal") break;
-      if (cur.type === "delete") {
-        baseCount++;
-        currentBase = cur.baseIdx + 1;
-      } else {
-        lines.push(cur.line);
-      }
-      idx++;
-    }
-
-    chunks.push({
-      baseStart: chunkBaseStart,
-      baseCount,
-      lines,
-    });
+    if (i < base.lines.length) endings[i] = lineEnding(target.lines[j]);
+    baseNext = i + 1;
+    targetNext = j + 1;
   }
 
   return { chunks, endings };
@@ -160,8 +174,18 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
   }
 
   const base = splitLines(baseText);
-  const localDiff = diffLines(base, splitLines(localText));
-  const remoteDiff = diffLines(base, splitLines(remoteText));
+  const local = splitLines(localText);
+  const remote = splitLines(remoteText);
+  const localDiff = diffLines(base, local);
+  const remoteDiff = localDiff === null ? null : diffLines(base, remote);
+  if (localDiff === null || remoteDiff === null) {
+    // Too large to align exactly and not uniquely: keep both sides whole for the user to resolve.
+    return {
+      success: false,
+      reason: "budget-exceeded",
+      conflicts: [{ base: base.texts, local: local.texts, remote: remote.texts }],
+    };
+  }
   const localChunks = localDiff.chunks;
   const remoteChunks = remoteDiff.chunks;
 
@@ -261,7 +285,7 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
         const baseLine = k < lChunk.baseCount ? base.lines[lChunk.baseStart + k] : undefined;
         const baseSeparator = baseLine === undefined ? undefined : lineEnding(baseLine);
         if (own !== other && own !== baseSeparator && other !== baseSeparator) {
-          return { success: false, conflicts: [{ base: base.texts.slice(lChunk.baseStart, lEnd), local: lChunk.lines.map(stripLineEnding), remote: rChunk.lines.map(stripLineEnding) }] };
+          return { success: false, reason: "conflict", conflicts: [{ base: base.texts.slice(lChunk.baseStart, lEnd), local: lChunk.lines.map(stripLineEnding), remote: rChunk.lines.map(stripLineEnding) }] };
         }
         const separator = own === baseSeparator ? other : own;
         lines.push(stripLineEnding(lChunk.lines[k]) + separator);
@@ -294,6 +318,7 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
     const overlapBaseEnd = Math.max(lEnd, rEnd);
     return {
       success: false,
+      reason: "conflict",
       conflicts: [
         {
           base: base.texts.slice(overlapBaseStart, overlapBaseEnd),
@@ -310,7 +335,7 @@ export function threeWayMerge(baseText: string, localText: string, remoteText: s
 
   const separatorConflict = (index: number): MergeResult => {
     const lines = [base.texts[index]];
-    return { success: false, conflicts: [{ base: lines, local: lines, remote: lines }] };
+    return { success: false, reason: "conflict", conflicts: [{ base: lines, local: lines, remote: lines }] };
   };
 
   const last = merged.length - 1;

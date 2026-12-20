@@ -31,7 +31,8 @@ for (const lines of [["a", "b", "c"], ["a", "", "b"], ["a", "b", "a"]]) {
       for (const local of edits) {
         for (const remote of edits) {
           const expected = reference(base, local, remote);
-          const actual = threeWayMerge(base, local, remote);
+          // `reason` is new in this change; everything else must match main.
+          const { reason: _reason, ...actual } = threeWayMerge(base, local, remote);
           deepStrictEqual(actual, expected, JSON.stringify({ base, local, remote, actual, expected }));
           comparisons++;
         }

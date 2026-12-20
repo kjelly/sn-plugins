@@ -1157,6 +1157,81 @@ test("RecurringTasks integration - toggleTask auto-appends and removes @done tag
   assertEquals(res4.markdown, "# Habits\n- [ ] Water plants @repeat(3d)\n- [ ] Buy milk\n");
 });
 
+test("EditorKitBridge - budget-exceeded merge preserves both versions without auto-saving incomplete result (issue #4)", async () => {
+  // Every other line is blank, so the alignment of these large texts is not unique.
+  const rows = (prefix: string) => Array.from({ length: 2500 }, (_, i) => (i % 2 === 0 ? `${prefix}-${i}` : ""));
+  const baseLines = rows("base");
+  const localLines = [...baseLines];
+  localLines[2498] = "local-tail-edit";
+  const remoteLines = rows("remote");
+
+  const base = baseLines.join("\n");
+  const local = localLines.join("\n");
+  const remote = remoteLines.join("\n");
+
+  const harness = fakeBridgeHarness();
+  await deliverBridgeContext(harness, base, "note-issue-4-budget");
+
+  assert(harness.document.applyLocal(local), "apply local edit");
+  harness.bridge.notifyLocalChange(local);
+
+  await deliverBridgeContext(harness, remote, "note-issue-4-budget");
+  assertEquals(harness.document.text, local);
+  assertEquals(harness.document.pendingRemote, remote);
+  assertEquals(harness.document.dirty, true);
+  assertEquals(harness.document.getBaseText(), base);
+
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 0);
+
+  assertEquals(harness.bridge.resolveConflict("keep-local"), true);
+  assertEquals(harness.document.text, local);
+  assertEquals(harness.document.pendingRemote, undefined);
+  assertEquals(harness.document.getBaseText(), remote);
+  harness.clock.runAll();
+  assertEquals(harness.saves.length, 1);
+  assertEquals(harness.saves[0].text, local);
+
+  // Also verify accept-remote path after budget-exceeded conflict
+  const harnessAccept = fakeBridgeHarness();
+  await deliverBridgeContext(harnessAccept, base, "note-issue-4-budget-accept");
+  assert(harnessAccept.document.applyLocal(local), "apply local edit for accept-remote");
+  harnessAccept.bridge.notifyLocalChange(local);
+  await deliverBridgeContext(harnessAccept, remote, "note-issue-4-budget-accept");
+  assertEquals(harnessAccept.document.pendingRemote, remote);
+  harnessAccept.clock.runAll();
+  assertEquals(harnessAccept.saves.length, 0);
+
+  assertEquals(harnessAccept.bridge.resolveConflict("accept-remote"), true);
+  assertEquals(harnessAccept.document.text, remote);
+  assertEquals(harnessAccept.document.pendingRemote, undefined);
+  assertEquals(harnessAccept.document.getBaseText(), remote);
+  harnessAccept.clock.runAll();
+  assertEquals(harnessAccept.saves.length, 0);
+});
+
+test("EditorKitBridge - a new copy of a repeated line against a remote delete is a conflict, not an autosave (issue #4)", async () => {
+  for (const end of ["", "\n"]) {
+    const base = `- [ ] Backup\n- [ ] Review\n- [ ] Review${end}`;
+    const local = `- [x] Backup\n- [ ] Review\n- [ ] Backup\n- [ ] Review${end}`;
+    const remote = `- [ ] Review\n- [ ] Review${end}`;
+
+    const harness = fakeBridgeHarness();
+    await deliverBridgeContext(harness, base, "note-issue-4-repeated");
+    assert(harness.document.applyLocal(local), "apply local edit");
+    harness.bridge.notifyLocalChange(local);
+
+    await deliverBridgeContext(harness, remote, "note-issue-4-repeated");
+    assertEquals(harness.document.text, local);
+    assertEquals(harness.document.pendingRemote, remote);
+    assertEquals(harness.document.dirty, true);
+    assertEquals(harness.document.getBaseText(), base);
+
+    harness.clock.runAll();
+    assertEquals(harness.saves.length, 0);
+  }
+});
+
 test("Cross-mode undo, redo, post-undo edit, and remote reset keep text and position maps consistent (issue #6)", async () => {
   const harness = fakeBridgeHarness();
   const initial = "# A\n- [x] A task\n## B\nB body\n";
