@@ -20,11 +20,6 @@ function variants(lines: string[], separator: string, end: string): string[] {
   return [...edits];
 }
 
-function hasUniqueLines(text: string): boolean {
-  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
-  return new Set(lines).size === lines.length;
-}
-
 let comparisons = 0;
 // A uniform separator makes main a valid oracle. Mixed separators and
 // separator-only changes are precisely where issue #9 changes its output.
@@ -35,9 +30,6 @@ for (const lines of [["a", "b", "c"], ["a", "", "b"], ["a", "b", "a"]]) {
       const edits = variants(lines, separator, end);
       for (const local of edits) {
         for (const remote of edits) {
-          // Which duplicate a line pairs with is a free choice of the diff, and the choices of two algorithms may differ.
-          // Only texts without repeated lines have a single alignment, and so only they make main an oracle.
-          if (![base, local, remote].every(hasUniqueLines)) continue;
           const expected = reference(base, local, remote);
           // `reason` is new in this change; everything else must match main.
           const { reason: _reason, ...actual } = threeWayMerge(base, local, remote);

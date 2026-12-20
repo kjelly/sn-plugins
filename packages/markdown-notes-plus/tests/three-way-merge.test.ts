@@ -249,33 +249,53 @@ test("ThreeWayMerge - preserves LF, CRLF, mixed line endings, trailing newlines,
   assertEquals(emptyBaseConflict.reason, "conflict");
 });
 
-test("ThreeWayMerge - returns budget-exceeded with both sides preserved when diff budget is exceeded", () => {
-  const baseLines = Array.from({ length: 1600 }, (_, i) => `base-${i}`);
-  const rewrittenLines = Array.from({ length: 1600 }, (_, i) => `rewritten-${i}`);
+// Every other line is blank, so lines repeat and the alignment of two large texts is not unique.
+function rowsWithBlanks(prefix: string, count: number): string[] {
+  return Array.from({ length: count }, (_, i) => (i % 2 === 0 ? `${prefix}-${i}` : ""));
+}
+
+test("ThreeWayMerge - returns budget-exceeded with both sides preserved when a large alignment is not unique", () => {
+  const baseLines = rowsWithBlanks("base", 2500);
+  const rewrittenLines = rowsWithBlanks("rewritten", 2500);
   const smallEditLines = [...baseLines];
-  smallEditLines[1599] = "small-edit-tail";
+  smallEditLines[2498] = "small-edit-tail";
 
   const base = baseLines.join("\n");
   const rewritten = rewrittenLines.join("\n");
   const smallEdit = smallEditLines.join("\n");
 
-  const localExceeds = threeWayMerge(base, rewritten, smallEdit);
-  assertEquals(localExceeds.success, false);
-  assertEquals(localExceeds.reason, "budget-exceeded");
-  assertEquals(localExceeds.text, undefined);
-  assertEquals(localExceeds.conflicts?.length, 1);
-  assertEquals(localExceeds.conflicts?.[0]?.base.length, 1600);
-  assertEquals(localExceeds.conflicts?.[0]?.local, rewrittenLines);
-  assertEquals(localExceeds.conflicts?.[0]?.remote, smallEditLines);
+  for (const [local, remote, localLines, remoteLines] of [
+    [rewritten, smallEdit, rewrittenLines, smallEditLines],
+    [smallEdit, rewritten, smallEditLines, rewrittenLines],
+  ] as const) {
+    const result = threeWayMerge(base, local, remote);
+    assertEquals(result.success, false);
+    assertEquals(result.reason, "budget-exceeded");
+    assertEquals(result.text, undefined);
+    assertEquals(result.conflicts?.length, 1);
+    assertEquals(result.conflicts?.[0]?.base, baseLines);
+    assertEquals(result.conflicts?.[0]?.local, localLines);
+    assertEquals(result.conflicts?.[0]?.remote, remoteLines);
+  }
+});
 
-  const remoteExceeds = threeWayMerge(base, smallEdit, rewritten);
-  assertEquals(remoteExceeds.success, false);
-  assertEquals(remoteExceeds.reason, "budget-exceeded");
-  assertEquals(remoteExceeds.text, undefined);
-  assertEquals(remoteExceeds.conflicts?.length, 1);
-  assertEquals(remoteExceeds.conflicts?.[0]?.base.length, 1600);
-  assertEquals(remoteExceeds.conflicts?.[0]?.local, smallEditLines);
-  assertEquals(remoteExceeds.conflicts?.[0]?.remote, rewrittenLines);
+test("ThreeWayMerge - merges large texts exactly when their lines are unique or their alignment is small", () => {
+  const rows = Array.from({ length: 5000 }, (_, i) => `row-${i}`);
+  const base = rows.join("\n");
+  const local = rows.map((row, i) => (i === 100 || i === 4900 ? `${row} local` : row)).join("\n");
+  const remote = rows.map((row, i) => (i === 2500 ? `${row} remote` : row)).join("\n");
+  const expected = rows.map((row, i) => (i === 100 || i === 4900 ? `${row} local` : i === 2500 ? `${row} remote` : row)).join("\n");
+  assertEquals(threeWayMerge(base, local, remote).text, expected);
+
+  // Blank lines repeat, but the changed part is small enough to align exactly.
+  const paragraphs = rowsWithBlanks("p", 5000);
+  const tailEdit = [...paragraphs];
+  tailEdit[4996] = "tail edit";
+  const headEdit = [...paragraphs];
+  headEdit[0] = "head edit";
+  const merged = [...tailEdit];
+  merged[0] = "head edit";
+  assertEquals(threeWayMerge(paragraphs.join("\n"), tailEdit.join("\n"), headEdit.join("\n")).text, merged.join("\n"));
 });
 
 test("ThreeWayMerge - keeps overlap when aligning duplicate lines", () => {
@@ -504,9 +524,36 @@ test("ThreeWayMerge - keeps an edit/delete conflict when a repeated line aligns 
   }
 });
 
-test("ThreeWayMerge - an ambiguous alignment never changes a merge that does not depend on it", () => {
-  // Both alignments of the repeated line give this result, so it is kept.
-  const result = threeWayMerge("a\nb\na", "a\nb\na\nc", "z\na\nb\na");
+test("ThreeWayMerge - keeps an edit/delete conflict when a new copy of a line sits between repeated lines", () => {
+  for (const end of ["", "\n"]) {
+    const base = `- [ ] Backup\n- [ ] Review\n- [ ] Review${end}`;
+    const local = `- [x] Backup\n- [ ] Review\n- [ ] Backup\n- [ ] Review${end}`;
+    const remote = `- [ ] Review\n- [ ] Review${end}`;
+
+    for (const [lhs, rhs] of [[local, remote], [remote, local]] as const) {
+      const result = threeWayMerge(base, lhs, rhs);
+      assertEquals(result.success, false);
+      assertEquals(result.reason, "conflict");
+      assertEquals(result.text, undefined);
+    }
+  }
+});
+
+test("ThreeWayMerge - pairs repeated lines exactly as a longest common subsequence from the end", () => {
+  // Two lines can pair with the repeated one; the later base line takes it, so the edit of the first is its own change.
+  const result = threeWayMerge("a\nb\nc\nb", "a\nb\nb", "a\nx\nb\nc\nb");
   assertEquals(result.success, true);
-  assertEquals(result.text, "z\na\nb\na\nc");
+  assertEquals(result.text, "a\nx\nb\nb");
+});
+
+test("ThreeWayMerge - keeps an edit near the end of a long text with repeated lines", () => {
+  const rows = Array.from({ length: 6000 }, (_, i) => (i % 3 === 2 ? "" : `row-${i}`));
+  const tailEdit = [...rows];
+  tailEdit[5997] = "tail edit";
+  const headEdit = [...rows];
+  headEdit[0] = "head edit";
+  const merged = [...tailEdit];
+  merged[0] = "head edit";
+  const result = threeWayMerge(rows.join("\n"), tailEdit.join("\n"), headEdit.join("\n"));
+  assertEquals(result.text, merged.join("\n"));
 });

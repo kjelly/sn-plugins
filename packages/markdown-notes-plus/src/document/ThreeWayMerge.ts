@@ -29,122 +29,69 @@ interface Lines {
   texts: string[];
 }
 
-const MAX_DIFF_EDIT_DISTANCE = 2048;
-const MAX_DIFF_WORK = 4_000_000;
+/** The most table cells an alignment may fill. Beyond it the texts are kept whole for the user to resolve. */
+const MAX_ALIGNMENT_CELLS = 4_000_000;
 
-/** Finds the lines two texts share. Returns, for each line of `a`, the index of the line of `b` it is matched with, or -1, or null when the diff exceeds its budget. Only the common start is trimmed. */
-function matchLinesForward(a: string[], b: string[]): Int32Array | null {
+/**
+ * Pairs the lines of two texts, in order and with equal text. Returns, for each line of `a`, the index of the line of `b` it is paired with, or -1. Returns null when the alignment does not fit the budget.
+ * Repeated lines can be paired in several equally good ways, and a merge is only right if it uses the pairing the users' edits were made against. So the pairing is exact and fixed: a longest common subsequence whose ties are broken from the end, equal ends first and then an insertion over a deletion.
+ * Equal ends pair first, so the common end is trimmed. The table covers only the diagonals within reach of the edit distance, which grows until the pairing is certain, so a small change costs little however long the texts are.
+ */
+function matchLines(a: string[], b: string[]): Int32Array | null {
   const matches = new Int32Array(a.length).fill(-1);
 
-  let prefixLen = 0;
-  const minLen = Math.min(a.length, b.length);
-  while (prefixLen < minLen && a[prefixLen] === b[prefixLen]) {
-    matches[prefixLen] = prefixLen;
-    prefixLen++;
+  let suffix = 0;
+  while (suffix < a.length && suffix < b.length && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) {
+    matches[a.length - 1 - suffix] = b.length - 1 - suffix;
+    suffix++;
   }
-
-  const aStart = prefixLen;
-  const bStart = prefixLen;
-  const n = a.length - aStart;
-  const m = b.length - bStart;
+  const n = a.length - suffix;
+  const m = b.length - suffix;
   if (n === 0 || m === 0) return matches;
+  if (Math.min(n, m) > 0xffff) return null;
 
-  const maxD = Math.min(n + m, MAX_DIFF_EDIT_DISTANCE);
-  const offset = maxD;
-  const v = new Int32Array(2 * maxD + 1);
-  const trace: Int32Array[] = [];
-  let workSteps = 0;
-  let dFound = -1;
+  const widest = Math.max(n, m);
+  for (let reach = 16; ; reach *= 4) {
+    const band = Math.min(reach, widest);
+    // Row i holds the columns within `band` of the diagonal.
+    const first = (i: number): number => Math.max(0, i - band);
+    const rowStart = new Int32Array(n + 2);
+    for (let i = 0; i <= n; i++) {
+      rowStart[i + 1] = rowStart[i] + Math.min(m, i + band) - first(i) + 1;
+    }
+    if (rowStart[n + 1] > MAX_ALIGNMENT_CELLS) return null;
 
-  for (let d = 0; d <= maxD; d++) {
-    for (let k = -d; k <= d; k += 2) {
-      let x: number;
-      if (d === 0) {
-        x = 0;
-      } else if (k === -d || (k !== d && v[k - 1 + offset] < v[k + 1 + offset])) {
-        x = v[k + 1 + offset];
+    const table = new Uint16Array(rowStart[n + 1]);
+    const get = (i: number, j: number): number => (j < first(i) || j > i + band ? 0 : table[rowStart[i] + j - first(i)]);
+    for (let i = 1; i <= n; i++) {
+      for (let j = Math.max(1, first(i)); j <= Math.min(m, i + band); j++) {
+        table[rowStart[i] + j - first(i)] = a[i - 1] === b[j - 1] ? get(i - 1, j - 1) + 1 : Math.max(get(i, j - 1), get(i - 1, j));
+      }
+    }
+
+    // Cells beyond the band are not computed. The pairing only reads cells next to a path of the edit distance, so it is exact when the band reaches one past it.
+    if (n + m - 2 * get(n, m) + 1 > band && band < widest) continue;
+
+    let i = n;
+    let j = m;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
+        matches[i - 1] = j - 1;
+        i--;
+        j--;
+      } else if (j > 0 && (i === 0 || get(i, j - 1) >= get(i - 1, j))) {
+        j--;
       } else {
-        x = v[k - 1 + offset] + 1;
-      }
-      let y = x - k;
-
-      while (x < n && y < m && a[aStart + x] === b[bStart + y]) {
-        x++;
-        y++;
-        workSteps++;
-        if (workSteps > MAX_DIFF_WORK) return null;
-      }
-
-      v[k + offset] = x;
-      workSteps++;
-      if (workSteps > MAX_DIFF_WORK) return null;
-
-      if (x === n && y === m) {
-        dFound = d;
-        break;
+        i--;
       }
     }
-
-    if (dFound !== -1) break;
-
-    if (d < maxD) {
-      const snap = new Int32Array(d + 1);
-      for (let idx = 0, k = -d; k <= d; k += 2, idx++) {
-        snap[idx] = v[k + offset];
-      }
-      trace.push(snap);
-    }
+    return matches;
   }
-
-  if (dFound === -1) return null;
-
-  let x = n;
-  let y = m;
-  for (let d = dFound; d >= 1; d--) {
-    const prevV = trace[d - 1];
-    const k = x - y;
-    const prevK =
-      k === -d || (k !== d && prevV[(k - 1 + d - 1) >> 1] < prevV[(k + 1 + d - 1) >> 1]) ? k + 1 : k - 1;
-    const prevX = prevV[(prevK + d - 1) >> 1];
-    const prevY = prevX - prevK;
-
-    while (x > prevX && y > prevY) {
-      x--;
-      y--;
-      matches[aStart + x] = bStart + y;
-    }
-
-    if (x === prevX) {
-      y--;
-    } else {
-      x--;
-    }
-  }
-  while (x > 0 && y > 0) {
-    x--;
-    y--;
-    matches[aStart + x] = bStart + y;
-  }
-
-  return matches;
-}
-
-/** Aligns by the earliest matches, or by the latest ones when `latest` is set. A repeated line, or lines that could swap places, can be aligned in more than one way with the same number of matches. */
-function matchLines(a: string[], b: string[], latest: boolean): Int32Array | null {
-  if (!latest) return matchLinesForward(a, b);
-  const reversed = matchLinesForward([...a].reverse(), [...b].reverse());
-  if (reversed === null) return null;
-  const matches = new Int32Array(a.length).fill(-1);
-  for (let i = 0; i < a.length; i++) {
-    const j = reversed[a.length - 1 - i];
-    if (j >= 0) matches[i] = b.length - 1 - j;
-  }
-  return matches;
 }
 
 /** Finds the changes by line text, or null when the diff exceeds its budget. Separators take no part in it, so they never turn an untouched line into a changed one. */
-function diffLines(base: Lines, target: Lines, latest: boolean): LineDiff | null {
-  const matches = matchLines(base.texts, target.texts, latest);
+function diffLines(base: Lines, target: Lines): LineDiff | null {
+  const matches = matchLines(base.texts, target.texts);
   if (matches === null) return null;
 
   const endings: (string | undefined)[] = new Array(base.lines.length).fill(undefined);
@@ -204,7 +151,35 @@ function lineEnding(line: string): string {
   return "";
 }
 
-function mergeAligned(base: Lines, localDiff: LineDiff, remoteDiff: LineDiff): MergeResult {
+/**
+ * Merges two changes of a text by line. Lines are matched and merged by their text alone, and a final separator is an empty line of its own, so that lines added after it and its removal are ordinary insertions and deletions.
+ * Each line keeps its own separator. The separator after a merged line comes from the side that changed it, or from the base when neither side did. Two sides that give a line different separators conflict, as do a side that removed the final separator and a side that changed it.
+ * Replacements occupy half-open base ranges. Insertions occupy a gap between lines.
+ */
+export function threeWayMerge(baseText: string, localText: string, remoteText: string): MergeResult {
+  if (localText === remoteText) {
+    return { success: true, text: localText };
+  }
+  if (localText === baseText) {
+    return { success: true, text: remoteText };
+  }
+  if (remoteText === baseText) {
+    return { success: true, text: localText };
+  }
+
+  const base = splitLines(baseText);
+  const local = splitLines(localText);
+  const remote = splitLines(remoteText);
+  const localDiff = diffLines(base, local);
+  const remoteDiff = localDiff === null ? null : diffLines(base, remote);
+  if (localDiff === null || remoteDiff === null) {
+    // Too large to align exactly and not uniquely: keep both sides whole for the user to resolve.
+    return {
+      success: false,
+      reason: "budget-exceeded",
+      conflicts: [{ base: base.texts, local: local.texts, remote: remote.texts }],
+    };
+  }
   const localChunks = localDiff.chunks;
   const remoteChunks = remoteDiff.chunks;
 
@@ -390,52 +365,3 @@ function mergeAligned(base: Lines, localDiff: LineDiff, remoteDiff: LineDiff): M
   }
   return { success: true, text };
 }
-
-/**
- * Merges two changes of a text by line. Lines are matched and merged by their text alone, and a final separator is an empty line of its own, so that lines added after it and its removal are ordinary insertions and deletions.
- * Each line keeps its own separator. The separator after a merged line comes from the side that changed it, or from the base when neither side did. Two sides that give a line different separators conflict, as do a side that removed the final separator and a side that changed it.
- * Replacements occupy half-open base ranges. Insertions occupy a gap between lines.
- */
-export function threeWayMerge(baseText: string, localText: string, remoteText: string): MergeResult {
-  if (localText === remoteText) {
-    return { success: true, text: localText };
-  }
-  if (localText === baseText) {
-    return { success: true, text: remoteText };
-  }
-  if (remoteText === baseText) {
-    return { success: true, text: localText };
-  }
-
-  const base = splitLines(baseText);
-  const local = splitLines(localText);
-  const remote = splitLines(remoteText);
-
-  // Which of several equal alignments a diff picks is arbitrary, and a merge that depends on it can drop an edit without a conflict. So merge under both the earliest and the latest alignment and accept only a result both agree on.
-  const results: MergeResult[] = [];
-  for (const latest of [false, true]) {
-    const localDiff = diffLines(base, local, latest);
-    const remoteDiff = localDiff === null ? null : diffLines(base, remote, latest);
-    if (localDiff === null || remoteDiff === null) {
-      // Too large to align within budget: keep both sides whole for the user to resolve.
-      return {
-        success: false,
-        reason: "budget-exceeded",
-        conflicts: [{ base: base.texts, local: local.texts, remote: remote.texts }],
-      };
-    }
-    results.push(mergeAligned(base, localDiff, remoteDiff));
-  }
-
-  const [byEarliest, byLatest] = results;
-  if (byEarliest.success && byLatest.success && byEarliest.text === byLatest.text) return byEarliest;
-  // A conflict of either alignment stands. Two different merges are a conflict over the whole text.
-  return (
-    results.find((result) => !result.success) ?? {
-      success: false,
-      reason: "conflict",
-      conflicts: [{ base: base.texts, local: local.texts, remote: remote.texts }],
-    }
-  );
-}
-
