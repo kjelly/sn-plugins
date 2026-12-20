@@ -58,7 +58,20 @@ Empty paragraphs created with Enter between top-level blocks, at the start,
 or at the end of a note are restored from Writing's LF spacing on reload.
 When that spacing round-trips exactly, Writing stays editable without a
 normalization prompt; opening the note does not rewrite or save its Markdown.
-Whitespace inside lists, quotes, and code blocks keeps its existing handling.
+When switching from Source to Writing, bare HTTP(S) URLs recognized by GFM
+are included in the normalization preview. Confirming converts them to
+Markdown links. Staying in Source leaves the original URLs untouched.
+Lists and tasks marked with `+` or `*`, including nested items, can be
+converted to `-` after preview and confirmation when Milkdown proves the
+same document structure and stable output. Code block contents are excluded
+from bullet conversion.
+If Writing cannot open a note, Source shows a manual fix for the first
+recognized blocker (HTML, reference syntax, unsupported extensions, or an
+unclosed code fence). The line button selects the affected line. Fixing it
+refreshes the guidance. If the editor cannot identify a specific line, it
+shows the reason without guessing a location. For large notes, the preview
+and confirmation apply to the whole note, including sections outside the
+current Writing view.
 Explicit table, fenced-code, and divider commands establish a stable structural
 editing context, and subsequent edits are accepted only while that structure
 remains serializer-safe. If a user mutation cannot be proven lossless, the app

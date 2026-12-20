@@ -531,7 +531,7 @@ test("writing command plans preserve structural nodes and selection context", ()
 
 test("Writing integration gate keeps unsupported source in Source mode", () => {
   assert(!assessWritingRoundTrip("- safe task", "- safe task").editable, "round-trip without the live codec must fail closed");
-  assert(!assessWritingRoundTrip("+ unsafe bullet", "+ unsafe bullet").editable, "plus bullets need Source mode");
+  assert(!assessWritingRoundTrip("+ unsafe bullet", "+ unsafe bullet").editable, "plus bullets require a live codec proof");
   assert(!assessWritingMutation("a\nb", "a\r\nb").editable, "line-ending change needs Source mode");
 });
 

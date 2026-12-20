@@ -10,7 +10,7 @@ export type PhysicalLine = {
 };
 export type MarkdownLine = { start: number; contentEnd: number; end: number; text: string };
 export type MarkdownRange = { from: number; to: number };
-export type MarkdownStructure = { lines: MarkdownLine[]; opaqueFencedRanges: MarkdownRange[]; taskEligible: boolean[] };
+export type MarkdownStructure = { lines: MarkdownLine[]; opaqueFencedRanges: MarkdownRange[]; taskEligible: boolean[]; unclosedFence?: { from: number; delimiter: string } };
 
 export function isInOpaqueFencedRange(offset: number, ranges: MarkdownRange[]): boolean {
   return ranges.some((range) => offset >= range.from && offset < range.to);
@@ -266,7 +266,11 @@ export function scanMarkdownStructure(markdown: string): MarkdownStructure {
     const fence = fenceForLine(line.text, listContainers, listItem);
     if (fence) openFence = { ...fence, from: line.start };
   }
-  if (openFence) opaqueFencedRanges.push({ from: openFence.from, to: markdown.length });
+  if (openFence) {
+    opaqueFencedRanges.push({ from: openFence.from, to: markdown.length });
+    const delimiter = openFence.marker.character.repeat(openFence.marker.length);
+    return { lines, opaqueFencedRanges, taskEligible, unclosedFence: { from: openFence.from, delimiter } };
+  }
   if (openIndentedCode) opaqueFencedRanges.push({ from: openIndentedCode.from, to: markdown.length });
   return { lines, opaqueFencedRanges, taskEligible };
 }

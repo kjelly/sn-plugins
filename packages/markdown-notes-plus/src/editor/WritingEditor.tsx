@@ -908,7 +908,7 @@ export function WritingEditor({
     const documentSource = windowPlanRef.current ? fullValueRef.current : proofSource;
     // Both the rendered slice and the complete canonical note must be
     // lossless. A full-note proof cannot legitimize a lossy slice view.
-    if (windowPlanRef.current && !result.editable) {
+    if (windowPlanRef.current && result.kind === "unsupported") {
       documentResult = { kind: "unsupported", editable: false, reason: "This section cannot be rendered losslessly; use Source mode." };
     } else if (windowPlanRef.current) {
       const cached = fullProofCacheRef.current;
@@ -934,6 +934,11 @@ export function WritingEditor({
         }) ?? { kind: "unsupported", editable: false, reason: "Writing codec proof is unavailable; use Source mode." };
         fullProofCacheRef.current = { source: documentSource, result: documentResult };
       }
+    }
+    // A slice can propose formatting, but only the complete note can supply
+    // the preview. Never enable a lossy slice with a lossless whole-note proof.
+    if (windowPlanRef.current && !result.editable && documentResult.editable) {
+      documentResult = { kind: "unsupported", editable: false, reason: "This section cannot be rendered losslessly; use Source mode." };
     }
     capabilityRef.current = documentResult.editable;
     onCapabilityChangeRef.current?.(documentResult, documentSource, proof);

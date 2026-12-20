@@ -35,6 +35,59 @@ test.describe("Modes and Projections", () => {
     await expect(editor.sourcePane).toHaveCount(0);
   });
 
+  test("Source can preview and accept a pasted HTTP link when switching to Writing", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    const url = "https://example.test/path?q=one&n=2";
+    await host.goto("Original\n", "note-pasted-url", false);
+    await editor.switchMode("Source");
+    await editor.sourceEditor.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await editor.sourceEditor.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      // Firefox clears DataTransfer when constructing a synthetic paste event.
+      const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: clipboardData });
+      element.dispatchEvent(paste);
+    }, url);
+    await expect.poll(() => editor.getSourceText()).toBe(url);
+
+    const dialog = editor.frame.getByRole("dialog", { name: "Writing normalization required" });
+    await editor.switchMode("Writing");
+    await expect(dialog).toContainText("將 1 個純網址轉成 Markdown 連結");
+    await dialog.getByRole("button", { name: "留在 Source" }).click();
+    expect(await editor.getSourceText()).toBe(url);
+
+    await editor.switchMode("Writing");
+    await dialog.getByRole("button", { name: "套用並進入 Writing" }).click();
+    await expect(editor.writingEditor).toHaveAttribute("contenteditable", "true");
+    await expect(editor.writingEditor.locator("a")).toHaveText(url);
+    await expect(editor.writingEditor.locator("a")).toHaveAttribute("href", url);
+    await editor.switchMode("Source");
+    expect(await editor.getSourceText()).toBe(`[${url.replace("&", "\\&")}](${url.replace("&", "\\&")})\n`);
+  });
+
+  test("Source identifies manual fixes and refreshes the location after an edit", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    const content = ["😀", "", "```md", "<div>literal</div>", "```", "", "<b>example</b>", "", ":::note", ""].join("\n");
+    await host.goto(content, "note-manual-fixes", false);
+    const help = editor.frame.getByRole("complementary", { name: "Writing 切換說明" });
+    await expect(help).toContainText("原始 HTML");
+    await editor.switchMode("Writing");
+    await help.getByRole("button", { name: "前往第 7 行" }).click();
+    await expect(editor.sourceEditor).toBeFocused();
+    expect(await editor.getSourceText()).toBe(content);
+    expect(await host.getLatestSavedText()).toBeUndefined();
+    await page.keyboard.insertText("**example**");
+    await expect(help).toContainText("一般段落");
+    await help.getByRole("button", { name: "前往第 9 行" }).click();
+    await page.keyboard.insertText("note");
+    await expect(help).toBeHidden();
+    expect(await editor.getSourceText()).toBe(content.replace("<b>example</b>", "**example**").replace(":::note", "note"));
+  });
+
   test("Source mode opens Search / Replace panel", async ({ page }) => {
     const host = new MockHost(page);
     const editor = new EditorPage(page);
