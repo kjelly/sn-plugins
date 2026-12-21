@@ -55,7 +55,7 @@ export function ExperimentsView({
     reviewDate: string;
     tags: string[];
     sections: Record<string, string>;
-  }) => boolean;
+  }) => string | null;
   onStart: (recordId: string) => boolean;
   onPause: (recordId: string, reason: string) => boolean;
   onResume: (recordId: string, nextReviewDate: string, reason: string) => boolean;
@@ -116,14 +116,14 @@ export function ExperimentsView({
   const [completeConclusion, setCompleteConclusion] = useState<ExperimentConclusion>("supported");
   const [completeText, setCompleteText] = useState("");
   const [abandonReason, setAbandonReason] = useState("");
-  const { conflict, clearDraft, formProps } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, shouldReset, clearDraft, commitSaved, formProps } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
       clearDraft();
       return;
     }
-    if (conflict) return;
+    if (conflict || !shouldReset) return;
     setTitle(selected.title);
     setStartDate(selected.startDate ?? "");
     setEndDate(selected.endDate ?? "");
@@ -141,7 +141,7 @@ export function ExperimentsView({
     setCompleteConclusion(selected.conclusion ?? "supported");
     setCompleteText(selected.sections.get("結論")?.body ?? "");
     clearDraft();
-  }, [selected?.parseKey, selected?.rawText, conflict]);
+  }, [selected?.parseKey, selected?.rawText, conflict, shouldReset]);
 
   const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
   const sortedObservations = selected
@@ -284,7 +284,7 @@ export function ExperimentsView({
                     className="je-btn je-btn-primary"
                     disabled={blocked}
                     onClick={() => {
-                      const ok = onSaveEdit(selected.id, {
+                      const newText = onSaveEdit(selected.id, {
                         title,
                         startDate,
                         endDate,
@@ -301,13 +301,13 @@ export function ExperimentsView({
                           下一步: nextStep,
                         },
                       });
-                      if (ok) clearDraft();
+                      if (newText !== null) commitSaved(newText);
                     }}
                   >
                     儲存設計欄位
                   </button>
                   {selected.status === "planned" && (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onStart(selected.id)}>
+                    <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onStart(selected.id)) clearDraft(); }}>
                       開始實驗（凍結設計）
                     </button>
                   )}
@@ -365,8 +365,8 @@ export function ExperimentsView({
                 {correctingObsId && (
                   <div className="je-inline-form">
                     <span>更正 {correctingObsId}：</span>
-                    <input className="je-input je-input-num" placeholder="新數值" value={correctVal} onChange={(e) => setCorrectVal(e.target.value)} />
-                    <input className="je-input" placeholder="更正理由（必填）" value={correctReason} onChange={(e) => setCorrectReason(e.target.value)} />
+                    <input name="correctVal" className="je-input je-input-num" placeholder="新數值" value={correctVal} onChange={(e) => setCorrectVal(e.target.value)} />
+                    <input name="correctReason" className="je-input" placeholder="更正理由（必填）" value={correctReason} onChange={(e) => setCorrectReason(e.target.value)} />
                     <button
                       type="button"
                       className="je-btn je-btn-primary"
@@ -375,6 +375,7 @@ export function ExperimentsView({
                         const parsedNum = correctVal.trim() === "" ? undefined : Number(correctVal);
                         if (onCorrectObservation(selected.id, { obsId: correctingObsId, newValue: parsedNum, reason: correctReason })) {
                           setCorrectingObsId(null);
+                          clearDraft();
                         }
                       }}
                     >
@@ -385,12 +386,12 @@ export function ExperimentsView({
                 )}
 
                 <div className="je-form-grid je-obs-add">
-                  <label>日期（可補登）<input type="date" className="je-input" disabled={blocked} value={obsDate} onChange={(e) => setObsDate(e.target.value)} /></label>
-                  <label>組別<input className="je-input" disabled={blocked} value={obsGroup} onChange={(e) => setObsGroup(e.target.value)} placeholder="A / B" /></label>
-                  <label>指標代碼<input className="je-input" disabled={blocked} value={obsMetric} onChange={(e) => setObsMetric(e.target.value)} placeholder="duration" /></label>
-                  <label>數值（選填）<input type="text" className="je-input" disabled={blocked} value={obsValue} onChange={(e) => setObsValue(e.target.value)} placeholder="17" /></label>
-                  <label>單位<input className="je-input" disabled={blocked} value={obsUnit} onChange={(e) => setObsUnit(e.target.value)} placeholder="min" /></label>
-                  <label>備註<input className="je-input" disabled={blocked} value={obsNote} onChange={(e) => setObsNote(e.target.value)} placeholder="純文字說明" /></label>
+                  <label>日期（可補登）<input type="date" name="obsDate" className="je-input" disabled={blocked} value={obsDate} onChange={(e) => setObsDate(e.target.value)} /></label>
+                  <label>組別<input name="obsGroup" className="je-input" disabled={blocked} value={obsGroup} onChange={(e) => setObsGroup(e.target.value)} placeholder="A / B" /></label>
+                  <label>指標代碼<input name="obsMetric" className="je-input" disabled={blocked} value={obsMetric} onChange={(e) => setObsMetric(e.target.value)} placeholder="duration" /></label>
+                  <label>數值（選填）<input type="text" name="obsValue" className="je-input" disabled={blocked} value={obsValue} onChange={(e) => setObsValue(e.target.value)} placeholder="17" /></label>
+                  <label>單位<input name="obsUnit" className="je-input" disabled={blocked} value={obsUnit} onChange={(e) => setObsUnit(e.target.value)} placeholder="min" /></label>
+                  <label>備註<input name="obsNote" className="je-input" disabled={blocked} value={obsNote} onChange={(e) => setObsNote(e.target.value)} placeholder="純文字說明" /></label>
                 </div>
                 <button
                   type="button"
@@ -408,6 +409,7 @@ export function ExperimentsView({
                     })) {
                       setObsValue("");
                       setObsNote("");
+                      clearDraft();
                     }
                   }}
                 >
@@ -419,8 +421,8 @@ export function ExperimentsView({
                 <div className="je-subpanel">
                   <h4 className="je-subtitle">階段回顧（不結束實驗）</h4>
                   <div className="je-form-grid">
-                    <label>進度說明<input className="je-input" disabled={blocked} value={stageNote} onChange={(e) => setStageNote(e.target.value)} /></label>
-                    <label>下次檢視日<input type="date" className="je-input" disabled={blocked} value={stageNextDate} onChange={(e) => setStageNextDate(e.target.value)} /></label>
+                    <label>進度說明<input name="stageNote" className="je-input" disabled={blocked} value={stageNote} onChange={(e) => setStageNote(e.target.value)} /></label>
+                    <label>下次檢視日<input type="date" name="stageNextDate" className="je-input" disabled={blocked} value={stageNextDate} onChange={(e) => setStageNextDate(e.target.value)} /></label>
                   </div>
                   <button
                     type="button"
@@ -430,6 +432,7 @@ export function ExperimentsView({
                       if (onStageReview(selected.id, stageNote, stageNextDate)) {
                         setStageNote("");
                         setStageNextDate("");
+                        clearDraft();
                       }
                     }}
                   >
@@ -442,26 +445,26 @@ export function ExperimentsView({
                 <div className="je-subpanel">
                   <h4 className="je-subtitle">暫停或結案</h4>
                   <div className="je-inline-form">
-                    <input className="je-input" placeholder="暫停理由（選填）" disabled={blocked} value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} />
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onPause(selected.id, pauseReason)}>暫停實驗</button>
+                    <input name="pauseReason" className="je-input" placeholder="暫停理由（選填）" disabled={blocked} value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} />
+                    <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onPause(selected.id, pauseReason)) clearDraft(); }}>暫停實驗</button>
                   </div>
                   <div className="je-form-grid">
-                    <label>結束日<input type="date" className="je-input" disabled={blocked} value={completeEndDate} onChange={(e) => setCompleteEndDate(e.target.value)} /></label>
+                    <label>結束日<input type="date" name="completeEndDate" className="je-input" disabled={blocked} value={completeEndDate} onChange={(e) => setCompleteEndDate(e.target.value)} /></label>
                     <label>
                       結論分類
-                      <select className="je-select" disabled={blocked} value={completeConclusion} onChange={(e) => setCompleteConclusion(e.target.value as ExperimentConclusion)}>
+                      <select name="completeConclusion" className="je-select" disabled={blocked} value={completeConclusion} onChange={(e) => setCompleteConclusion(e.target.value as ExperimentConclusion)}>
                         <option value="supported">supported（支持假設）</option>
                         <option value="refuted">refuted（反駁假設）</option>
                         <option value="inconclusive">inconclusive（資料不足）</option>
                       </select>
                     </label>
-                    <label className="je-span-all">結論說明<textarea className="je-textarea" disabled={blocked} value={completeText} onChange={(e) => setCompleteText(e.target.value)} /></label>
+                    <label className="je-span-all">結論說明<textarea name="completeText" className="je-textarea" disabled={blocked} value={completeText} onChange={(e) => setCompleteText(e.target.value)} /></label>
                   </div>
                   <button
                     type="button"
                     className="je-btn je-btn-primary"
                     disabled={blocked}
-                    onClick={() => onComplete(selected.id, { endDate: completeEndDate, conclusion: completeConclusion, conclusionText: completeText, nextStep })}
+                    onClick={() => { if (onComplete(selected.id, { endDate: completeEndDate, conclusion: completeConclusion, conclusionText: completeText, nextStep })) clearDraft(); }}
                   >
                     結案實驗
                   </button>
@@ -472,8 +475,8 @@ export function ExperimentsView({
                 <div className="je-subpanel">
                   <h4 className="je-subtitle">恢復實驗</h4>
                   <div className="je-inline-form">
-                    <input type="date" className="je-input" disabled={blocked} value={resumeDate} onChange={(e) => setResumeDate(e.target.value)} />
-                    <button type="button" className="je-btn je-btn-primary" disabled={blocked} onClick={() => onResume(selected.id, resumeDate, "")}>恢復實驗</button>
+                    <input type="date" name="resumeDate" className="je-input" disabled={blocked} value={resumeDate} onChange={(e) => setResumeDate(e.target.value)} />
+                    <button type="button" className="je-btn je-btn-primary" disabled={blocked} onClick={() => { if (onResume(selected.id, resumeDate, "")) clearDraft(); }}>恢復實驗</button>
                   </div>
                 </div>
               )}
@@ -482,8 +485,8 @@ export function ExperimentsView({
                 <div className="je-subpanel">
                   <h4 className="je-subtitle">中止實驗</h4>
                   <div className="je-inline-form">
-                    <input className="je-input" placeholder="中止理由（必填）" disabled={blocked} value={abandonReason} onChange={(e) => setAbandonReason(e.target.value)} />
-                    <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => onAbandon(selected.id, abandonReason)}>中止</button>
+                    <input name="abandonReason" className="je-input" placeholder="中止理由（必填）" disabled={blocked} value={abandonReason} onChange={(e) => setAbandonReason(e.target.value)} />
+                    <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => { if (onAbandon(selected.id, abandonReason)) clearDraft(); }}>中止</button>
                   </div>
                 </div>
               )}

@@ -10,7 +10,13 @@ import {
 import { parseJournalDocument } from "../src/parser/markdownParser.ts";
 import { emptyBlockSearch, searchBlocks } from "../src/search/blockSearch.ts";
 import { isStaleSourceDraft } from "../src/ui/SourceView.tsx";
-import { isRecordDraftConflict } from "../src/ui/recordFormDraft.tsx";
+import {
+  EMPTY_RECORD_DRAFT,
+  commitRecordDraftSave,
+  isRecordDraftConflict,
+  markRecordDraftField,
+  shouldResetRecordDraft,
+} from "../src/ui/recordDraftState.ts";
 import { ISSUE_36_SAMPLE } from "./parser.test.ts";
 
 const SEARCH_SAMPLE = `# 2030 年度日誌
@@ -178,11 +184,33 @@ test("extraction command rejects invalid codes and dates", () => {
 
 test("a record form draft conflicts only when its own record changed", () => {
   const base = { parseKey: "d-01", rawText: "## A\n@type(decision) @id(d-01)\n" };
-  expect(isRecordDraftConflict(base, { parseKey: "d-01", rawText: base.rawText })).toBe(false);
-  expect(isRecordDraftConflict(base, { parseKey: "d-01", rawText: `${base.rawText}\nremote` })).toBe(true);
-  expect(isRecordDraftConflict(base, { parseKey: "d-02", rawText: `${base.rawText}\nother` })).toBe(false);
-  expect(isRecordDraftConflict(null, { parseKey: "d-01", rawText: base.rawText })).toBe(false);
-  expect(isRecordDraftConflict(base, undefined)).toBe(false);
+  const dirty = markRecordDraftField(EMPTY_RECORD_DRAFT, base, "form");
+  expect(isRecordDraftConflict(dirty, base)).toBe(false);
+  expect(isRecordDraftConflict(dirty, { parseKey: "d-01", rawText: `${base.rawText}\nremote` })).toBe(true);
+  expect(isRecordDraftConflict(dirty, { parseKey: "d-02", rawText: `${base.rawText}\nother` })).toBe(false);
+  expect(isRecordDraftConflict(EMPTY_RECORD_DRAFT, base)).toBe(false);
+  expect(isRecordDraftConflict(dirty, undefined)).toBe(false);
+});
+
+test("a partial save keeps unsaved review fields dirty and out of conflict", () => {
+  const record = { parseKey: "d-01", rawText: "## A\n@type(decision) @id(d-01)\n" };
+  let draft = markRecordDraftField(EMPTY_RECORD_DRAFT, record, "reviewEvidence");
+  draft = markRecordDraftField(draft, record, "form");
+
+  const savedText = `${record.rawText}\n### 理由\n\n修正後的理由\n`;
+  draft = commitRecordDraftSave(draft, record.parseKey, savedText);
+  const savedRecord = { ...record, rawText: savedText };
+
+  expect(draft.dirtyFields.has("reviewEvidence")).toBe(true);
+  expect(draft.dirtyFields.has("form")).toBe(false);
+  expect(isRecordDraftConflict(draft, savedRecord)).toBe(false);
+  expect(shouldResetRecordDraft(draft, savedRecord)).toBe(false);
+  expect(isRecordDraftConflict(draft, { ...savedRecord, rawText: `${savedText}\nremote` })).toBe(true);
+  expect(shouldResetRecordDraft(draft, { parseKey: "d-02" })).toBe(true);
+
+  const consumed = commitRecordDraftSave(draft, savedRecord.parseKey, savedText, "reviewEvidence");
+  expect(consumed.dirtyFields.size).toBe(0);
+  expect(consumed.baseline).toBeNull();
 });
 
 test("a captured source draft becomes stale after a note switch or remote update", () => {

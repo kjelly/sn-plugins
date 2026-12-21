@@ -28,7 +28,7 @@ export function KnowledgeView({
   readOnly: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onCreate: (type: "mistake" | "insight", title: string, refs: string[], tags: string[]) => void;
-  onSaveEdit: (recordId: string, patch: { title: string; refs: string[]; tags: string[]; sections: Record<string, string> }) => boolean;
+  onSaveEdit: (recordId: string, patch: { title: string; refs: string[]; tags: string[]; sections: Record<string, string> }) => string | null;
   onArchive: (recordId: string) => void;
   onRestore: (recordId: string) => void;
   onOpenRecord: (record: JournalRecord) => void;
@@ -49,14 +49,14 @@ export function KnowledgeView({
   const [refsText, setRefsText] = useState("");
   const [tagsText, setTagsText] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
-  const { conflict, clearDraft, formProps } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, shouldReset, clearDraft, commitSaved, formProps } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
       clearDraft();
       return;
     }
-    if (conflict) return;
+    if (conflict || !shouldReset) return;
     setTitle(selected.title);
     setRefsText(selected.refs.join(" "));
     setTagsText(selected.tags.join(" "));
@@ -77,7 +77,7 @@ export function KnowledgeView({
       });
     }
     clearDraft();
-  }, [selected?.parseKey, selected?.rawText, conflict]);
+  }, [selected?.parseKey, selected?.rawText, conflict, shouldReset]);
 
   const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
   const backlinkIds = selected?.id ? (doc.backlinks.get(selected.id) ?? []) : [];
@@ -211,14 +211,13 @@ export function KnowledgeView({
                   className="je-btn je-btn-primary"
                   disabled={blocked}
                   onClick={() => {
-                    if (onSaveEdit(selected.id, {
+                    const newText = onSaveEdit(selected.id, {
                       title,
                       refs: refsText.split(/\s+/).filter(Boolean),
                       tags: tagsText.split(/\s+/).filter(Boolean),
                       sections: fields,
-                    })) {
-                      clearDraft();
-                    }
+                    });
+                    if (newText !== null) commitSaved(newText);
                   }}
                 >
                   儲存變更

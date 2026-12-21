@@ -81,7 +81,7 @@ export function DecisionsView({
     tags: string[];
     sections: Record<string, string>;
     prediction: { confidence?: number; deadline?: string; proposition: string; criteria: string; bodyText: string } | null;
-  }) => boolean;
+  }) => string | null;
   onSubmit: (recordId: string) => boolean;
   onCompleteReview: (recordId: string, input: {
     actualResult: string;
@@ -137,14 +137,14 @@ export function DecisionsView({
   const [reopenDate, setReopenDate] = useState("");
   const [reopenReason, setReopenReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
-  const { conflict, clearDraft, formProps } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, shouldReset, clearDraft, commitSaved, formProps } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
       clearDraft();
       return;
     }
-    if (conflict) return;
+    if (conflict || !shouldReset) return;
     setTitle(selected.title);
     setReviewDate(selected.reviewDate ?? "");
     setTagsText(selected.tags.join(" "));
@@ -170,7 +170,7 @@ export function DecisionsView({
     setReopenReason("");
     setCancelReason("");
     clearDraft();
-  }, [selected?.parseKey, selected?.rawText, conflict]);
+  }, [selected?.parseKey, selected?.rawText, conflict, shouldReset]);
 
   const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
 
@@ -372,7 +372,7 @@ export function DecisionsView({
                       className="je-btn je-btn-primary"
                       disabled={blocked}
                       onClick={() => {
-                        const ok = onSaveEdit(selected.id, {
+                        const newText = onSaveEdit(selected.id, {
                           title,
                           reviewDate,
                           tags: tagsText.split(/\s+/).filter(Boolean),
@@ -394,13 +394,13 @@ export function DecisionsView({
                               }
                             : null,
                         });
-                        if (ok) clearDraft();
+                        if (newText !== null) commitSaved(newText);
                       }}
                     >
                       儲存欄位變更
                     </button>
                     {selected.status === "draft" && (
-                      <button type="button" className="je-btn" disabled={blocked} onClick={() => onSubmit(selected.id)}>
+                      <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onSubmit(selected.id)) clearDraft(); }}>
                         提交決策（凍結快照）
                       </button>
                     )}
@@ -409,11 +409,11 @@ export function DecisionsView({
                   {selected.status === "pending" && (
                     <div className="je-subpanel">
                       <h4 className="je-subtitle">完成回顧</h4>
-                      <label>實際結果（必填）<textarea className="je-textarea" disabled={blocked} value={reviewActual} onChange={(e) => setReviewActual(e.target.value)} /></label>
+                      <label>實際結果（必填）<textarea name="reviewActual" className="je-textarea" disabled={blocked} value={reviewActual} onChange={(e) => setReviewActual(e.target.value)} /></label>
                       <div className="je-form-grid">
                         <label>
                           決策結果 (outcome)
-                          <select className="je-select" disabled={blocked} value={reviewOutcome} onChange={(e) => setReviewOutcome(e.target.value as DecisionOutcome)}>
+                          <select name="reviewOutcome" className="je-select" disabled={blocked} value={reviewOutcome} onChange={(e) => setReviewOutcome(e.target.value as DecisionOutcome)}>
                             <option value="success">success（成功）</option>
                             <option value="partial">partial（部分達成）</option>
                             <option value="failure">failure（失敗）</option>
@@ -422,28 +422,28 @@ export function DecisionsView({
                         </label>
                         <label>
                           預測結果 (predictionResult)
-                          <select className="je-select" disabled={blocked} value={reviewPredResult} onChange={(e) => setReviewPredResult(e.target.value as PredictionResult)}>
+                          <select name="reviewPredResult" className="je-select" disabled={blocked} value={reviewPredResult} onChange={(e) => setReviewPredResult(e.target.value as PredictionResult)}>
                             <option value="unresolved">unresolved（未判定）</option>
                             <option value="true">true（成立）</option>
                             <option value="false">false（不成立）</option>
                           </select>
                         </label>
                       </div>
-                      <label>證據<textarea className="je-textarea" disabled={blocked} value={reviewEvidence} onChange={(e) => setReviewEvidence(e.target.value)} /></label>
-                      <label>教訓<textarea className="je-textarea" disabled={blocked} value={reviewLessons} onChange={(e) => setReviewLessons(e.target.value)} /></label>
-                      <label>下一步<textarea className="je-textarea" disabled={blocked} value={reviewNextStep} onChange={(e) => setReviewNextStep(e.target.value)} /></label>
+                      <label>證據<textarea name="reviewEvidence" className="je-textarea" disabled={blocked} value={reviewEvidence} onChange={(e) => setReviewEvidence(e.target.value)} /></label>
+                      <label>教訓<textarea name="reviewLessons" className="je-textarea" disabled={blocked} value={reviewLessons} onChange={(e) => setReviewLessons(e.target.value)} /></label>
+                      <label>下一步<textarea name="reviewNextStep" className="je-textarea" disabled={blocked} value={reviewNextStep} onChange={(e) => setReviewNextStep(e.target.value)} /></label>
                       <button
                         type="button"
                         className="je-btn je-btn-primary"
                         disabled={blocked}
-                        onClick={() => onCompleteReview(selected.id, {
+                        onClick={() => { if (onCompleteReview(selected.id, {
                           actualResult: reviewActual,
                           outcome: reviewOutcome,
                           predictionResult: predEnabled || selected.prediction ? reviewPredResult : undefined,
                           evidence: reviewEvidence,
                           lessons: reviewLessons,
                           nextStep: reviewNextStep,
-                        })}
+                        })) clearDraft(); }}
                       >
                         完成回顧
                       </button>
@@ -456,14 +456,14 @@ export function DecisionsView({
                       <div className="je-form-grid">
                         <label>
                           新回顧日
-                          <input type="date" className="je-input" disabled={blocked} value={reopenDate} onChange={(e) => setReopenDate(e.target.value)} />
+                          <input type="date" name="reopenDate" className="je-input" disabled={blocked} value={reopenDate} onChange={(e) => setReopenDate(e.target.value)} />
                         </label>
                         <label>
                           重開原因
-                          <input className="je-input" disabled={blocked} value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
+                          <input name="reopenReason" className="je-input" disabled={blocked} value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
                         </label>
                       </div>
-                      <button type="button" className="je-btn" disabled={blocked} onClick={() => onReopen(selected.id, reopenDate, reopenReason)}>
+                      <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onReopen(selected.id, reopenDate, reopenReason)) clearDraft(); }}>
                         重開至待驗證
                       </button>
                     </div>
@@ -473,8 +473,8 @@ export function DecisionsView({
                     <div className="je-subpanel">
                       <h4 className="je-subtitle">取消決策</h4>
                       <div className="je-inline-form">
-                        <input className="je-input" placeholder="取消理由（選填）" disabled={blocked} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
-                        <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => onCancel(selected.id, cancelReason)}>
+                        <input name="cancelReason" className="je-input" placeholder="取消理由（選填）" disabled={blocked} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+                        <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => { if (onCancel(selected.id, cancelReason)) clearDraft(); }}>
                           取消決策
                         </button>
                       </div>

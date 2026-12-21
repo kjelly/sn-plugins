@@ -36,7 +36,7 @@ export function ReviewsView({
   readOnly: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onCreate: (title: string, reviewDate: string, interval: string, body: string, tags: string[]) => void;
-  onSaveEdit: (recordId: string, patch: { title: string; reviewDate: string; interval: string; tags: string[]; freeBody: string }) => boolean;
+  onSaveEdit: (recordId: string, patch: { title: string; reviewDate: string; interval: string; tags: string[]; freeBody: string }) => string | null;
   onComplete: (recordId: string, note: string) => boolean;
   onSkip: (recordId: string, reason: string) => boolean;
   onCancel: (recordId: string, reason: string) => boolean;
@@ -67,14 +67,14 @@ export function ReviewsView({
   const [body, setBody] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [reopenDate, setReopenDate] = useState("");
-  const { conflict, clearDraft, formProps } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, shouldReset, clearDraft, commitSaved, formProps } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
       clearDraft();
       return;
     }
-    if (conflict) return;
+    if (conflict || !shouldReset) return;
     setTitle(selected.title);
     setReviewDate(selected.reviewDate ?? "");
     setInterval(selected.interval ?? "");
@@ -83,7 +83,7 @@ export function ReviewsView({
     setActionNote("");
     setReopenDate("");
     clearDraft();
-  }, [selected?.parseKey, selected?.rawText, conflict]);
+  }, [selected?.parseKey, selected?.rawText, conflict, shouldReset]);
 
   const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
 
@@ -202,9 +202,8 @@ export function ReviewsView({
                     className="je-btn je-btn-primary"
                     disabled={blocked}
                     onClick={() => {
-                      if (onSaveEdit(selected.id, { title, reviewDate, interval, tags: tagsText.split(/\s+/).filter(Boolean), freeBody: body })) {
-                        clearDraft();
-                      }
+                      const newText = onSaveEdit(selected.id, { title, reviewDate, interval, tags: tagsText.split(/\s+/).filter(Boolean), freeBody: body });
+                      if (newText !== null) commitSaved(newText);
                     }}
                   >
                     儲存變更
@@ -213,17 +212,17 @@ export function ReviewsView({
 
                 {selected.status === "active" && (
                   <div className="je-subpanel">
-                    <input className="je-input" placeholder="備註或跳過理由（選填）" disabled={blocked} value={actionNote} onChange={(e) => setActionNote(e.target.value)} />
+                    <input name="actionNote" className="je-input" placeholder="備註或跳過理由（選填）" disabled={blocked} value={actionNote} onChange={(e) => setActionNote(e.target.value)} />
                     <div className="je-actions">
-                      <button type="button" className="je-btn je-btn-primary" disabled={blocked} onClick={() => onComplete(selected.id, actionNote)}>
+                      <button type="button" className="je-btn je-btn-primary" disabled={blocked} onClick={() => { if (onComplete(selected.id, actionNote)) clearDraft(); }}>
                         {selected.interval ? "完成本期並推進" : "完成回顧"}
                       </button>
                       {selected.interval && (
-                        <button type="button" className="je-btn" disabled={blocked} onClick={() => onSkip(selected.id, actionNote)}>
+                        <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onSkip(selected.id, actionNote)) clearDraft(); }}>
                           跳過本期
                         </button>
                       )}
-                      <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => onCancel(selected.id, actionNote)}>
+                      <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => { if (onCancel(selected.id, actionNote)) clearDraft(); }}>
                         取消
                       </button>
                     </div>
@@ -233,8 +232,8 @@ export function ReviewsView({
                 {selected.status !== "active" && (
                   <div className="je-subpanel">
                     <div className="je-inline-form">
-                      <input type="date" className="je-input" disabled={blocked} value={reopenDate} onChange={(e) => setReopenDate(e.target.value)} />
-                      <button type="button" className="je-btn" disabled={blocked} onClick={() => onReopen(selected.id, reopenDate)}>重開回顧</button>
+                      <input type="date" name="reopenDate" className="je-input" disabled={blocked} value={reopenDate} onChange={(e) => setReopenDate(e.target.value)} />
+                      <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onReopen(selected.id, reopenDate)) clearDraft(); }}>重開回顧</button>
                     </div>
                   </div>
                 )}
