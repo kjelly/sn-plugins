@@ -151,7 +151,10 @@ function runWrap(view: WritingView, nodeName: string, attrs: Record<string, unkn
   const nodeType = view.state.schema.nodes[nodeName];
   if (!nodeType) return false;
   const commandFn = wrapIn(nodeType, attrs) as unknown as (state: WritingView["state"], dispatch: (transaction: ReturnType<WritingView["state"]["tr"]["setMeta"]>) => void) => boolean;
-  return commandFn(view.state, (transaction) => dispatchCommand(view, transaction, command));
+  return commandFn(view.state, (transaction) => {
+    if (command === "bullet") mergeAdjacentBulletLists(transaction, transaction.selection.from);
+    dispatchCommand(view, transaction, command);
+  });
 }
 
 function _listItemPositions(view: WritingView): number[] {

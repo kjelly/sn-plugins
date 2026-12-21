@@ -2,8 +2,9 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { history, historyKeymap, indentWithTab, defaultKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { openSearchPanel } from "@codemirror/search";
-import { EditorState, Compartment } from "@codemirror/state";
+import { EditorState, Compartment, Prec } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { continueMarkdownList } from "./SourceListContinuation.ts";
 import { sourceChangeSetFromCodeMirror } from "./SourceChanges.ts";
 import { shouldReportSourceSelection } from "./SourceSelection.ts";
 import { synchronizeSourceEditor } from "./SourceEditorSync.ts";
@@ -81,6 +82,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(fu
       extensions: [
         lineNumbers(),
         highlightActiveLine(),
+        Prec.highest(keymap.of([{ key: "Enter", run: continueMarkdownList }])),
         markdown({ base: markdownLanguage }),
         historyCompartment.current.of(history()),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),

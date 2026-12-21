@@ -108,7 +108,19 @@ function emptyTaskAwareListItemHandler(base: ToMarkdownHandler): ToMarkdownHandl
   };
 }
 
-/** Add the reversible empty-task representation to Writing's Markdown codec. */
+// Remark alternates markers for adjacent lists. Limit the rewrite to the
+// marker emitted for this item so literal text and nested code stay intact.
+function dashListItemHandler(base: ToMarkdownHandler): ToMarkdownHandler {
+  return (node, parent, state, info) => {
+    const item = base(node, parent, state, info);
+    if (parent?.ordered) return item;
+    // Three bare dashes on one line would parse as a thematic break.
+    if (/^[-*+] - -(?:\n|$)/.test(item)) return "-\n  " + item.slice(2);
+    return item.replace(/^[*+](?= |$|\n)/, "-");
+  };
+}
+
+/** Use dash markers and preserve empty tasks in Writing's Markdown codec. */
 export const remarkWritingEmptyTaskListItem: RemarkPluginRaw<Record<string, never>> = function (this: RemarkProcessor) {
   const data = this.data();
   const extensions = Array.isArray(data.toMarkdownExtensions)
@@ -118,7 +130,7 @@ export const remarkWritingEmptyTaskListItem: RemarkPluginRaw<Record<string, neve
   if (baseHandler) {
     data.toMarkdownExtensions = [
       ...extensions,
-      { handlers: { listItem: emptyTaskAwareListItemHandler(baseHandler) } },
+      { handlers: { listItem: dashListItemHandler(emptyTaskAwareListItemHandler(baseHandler)) } },
     ];
   }
 

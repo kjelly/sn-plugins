@@ -4,7 +4,6 @@ import { isInOpaqueFencedRange, scanMarkdownStructure } from "./structureScanner
 /** The stringify settings shared by the Writing editor and its proof tests. */
 export const WRITING_CODEC_OPTIONS = {
   bullet: "-",
-  bulletOther: "*",
   listItemIndent: "one",
   resourceLink: true,
 } as const;
@@ -176,7 +175,7 @@ export function scanWritingNormalization(markdown: string): WritingNormalization
     let normalized = line;
     // The structure scanner distinguishes deeply nested items from indented code.
     if (!opaque && structure.taskEligible[index]) {
-      normalized = line.replace(/^( *)[+*](?=[ \t])/, "$1-");
+      normalized = line.replace(/^((?:[ \t]*>)*[ \t]*)[+*](?=[ \t])/, "$1-");
       if (normalized !== line) addChange(changes, "bullet");
     }
     if (!opaque && normalized.endsWith(" ") && !normalized.endsWith("  ") && !normalized.endsWith("\\ ")) {

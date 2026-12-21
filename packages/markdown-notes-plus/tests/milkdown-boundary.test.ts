@@ -225,6 +225,8 @@ testWritingEditorPresetLifecycle();
   const codec = createWritingEnvironment(writingCommonmark, true);
   for (const source of [
     "+ item\n",
+    "> * quoted\n",
+    "> + [ ] task\n",
     "+ [ ] 待辦\n+ [x] 完成\n",
     "+ parent\n  + child\n    + grandchild\n",
     "* parent\n  * child\n    * grandchild\n",
@@ -234,9 +236,12 @@ testWritingEditorPresetLifecycle();
     assert.equal(result.kind, "normalizable", JSON.stringify({ source, serialized, result }));
     assert.equal(result.editable, false);
     assert.equal(result.proofSource, source);
-    assert.equal(result.normalizedMarkdown, source.replace(/^( *)[+*] /gm, "$1- "));
+    assert.equal(result.normalizedMarkdown, source.replace(/^([ >]*)[+*] /gm, "$1- "));
     assert.equal(assessWritingRoundTrip(serialized, serialized, codec).kind, "lossless");
   }
+
+  const mixed = "* first\n+ second\n- third\n\n```\n* literal\n+ literal\n```\n";
+  assert.equal(codec.serialize(codec.parse(mixed)), "- first\n\n- second\n\n- third\n\n```\n* literal\n+ literal\n```\n");
 
   const separateLists = "+ first\n- second\n";
   const merged = "- first\n- second\n";
@@ -583,6 +588,15 @@ function serializeCommandThroughCanonical(source: string, command: WritingComman
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, position!)));
   };
 
+  const initial = state;
+  selectParagraph("First task");
+  assert.equal(applyWritingCommand(view as never, "bullet"), true);
+  selectParagraph("Second task");
+  assert.equal(applyWritingCommand(view as never, "bullet"), true);
+  assert.equal(serialize(state.doc), "- First task\n- Second task\n");
+  assert.equal(state.doc.childCount, 1);
+  state = initial;
+
   selectParagraph("First task");
   assert.equal(applyWritingCommand(view as never, "task"), true, "first task command must dispatch");
   selectParagraph("Second task");
@@ -610,7 +624,8 @@ function serializeCommandThroughCanonical(source: string, command: WritingComman
   assert.equal(splitBlock(state, (transaction) => { state = state.apply(transaction); }), true, "Enter must split the paragraph");
 
   const markdownAfterEnter = serialize(state.doc);
-  assert.equal(assessWritingMutation(previous, markdownAfterEnter).editable, false, "the conservative text-only gate must not trust a legacy star list");
+  assert.equal(previous, "- [ ] First task\n\n- [ ] Second task\n\nParagraph text\n");
+  assert.equal(assessWritingMutation(previous, markdownAfterEnter).editable, true);
   assert.equal(assessWritingMutation(previous, markdownAfterEnter, "user", undefined, {
     codec: { parse, serialize },
     document: state.doc,
