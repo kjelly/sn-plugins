@@ -26,6 +26,8 @@ This starter intentionally keeps the release pipeline dependency-light: the repo
   - E-Ink Dark
 - a source-first Markdown Notes+ editor foundation:
   - Markdown Notes+
+- an annual plain-Markdown journal editor:
+  - Journal Editor (`packages/journal-editor/`)
 
 The editor lives in its own package directory at
 `packages/markdown-notes-plus/`. It keeps the repository
@@ -126,6 +128,9 @@ https://kjelly.github.io/sn-plugins/entries/io.github.kjelly.eink-dark.json
 
 Markdown Notes+
 https://kjelly.github.io/sn-plugins/entries/markdown-notes-plus.json
+
+Journal Editor
+https://kjelly.github.io/sn-plugins/entries/journal-editor.json
 ```
 
 The generated Pages home page also lists the current manifest, runtime, and

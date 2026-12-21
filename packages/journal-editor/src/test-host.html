@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>Journal Editor Test Host</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+      header { padding: 8px 12px; background: #eee; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      iframe { flex: 1; border: none; width: 100%; }
+      pre { margin: 0; max-height: 110px; overflow: auto; background: #111; color: #ddd; padding: 6px 10px; font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Local SN Test Host</strong>
+      <button id="btn-sample" type="button">Load 2030 Sample</button>
+      <button id="btn-empty" type="button">Load Empty</button>
+      <button id="btn-lock" type="button">Toggle Lock</button>
+    </header>
+    <iframe id="editor" src="./index.html?sn-android-compat=1"></iframe>
+    <pre id="log"></pre>
+    <script>
+      const SAMPLE = `# 2030 年度日誌\n\n@journal(1) @year(2030)\n\n## 要不要採用批次處理？\n\n@type(decision) @id(d-01) @status(pending) @review(2030-04-10)\n\n### 選擇\n先試行批次處理。\n\n### 理由\n減少重複操作。\n\n### 預期結果\n每週操作次數低於 10 次。\n\n### 二元預測\n@confidence(70) @deadline(2030-04-10)\n\n試行第一週操作次數是否低於 10 次？\n判定標準：依工作紀錄計數。\n\n### 回顧歷史\n- 2030-04-01 @event(ev-01) @action(submit) 初次提交\n  confidence: 70\n  deadline: 2030-04-10\n\n## 比較兩種整理流程\n\n@type(experiment) @id(e-01) @status(running) @start(2030-04-01) @review(2030-04-08)\n\n### 假設\n先分類可減少整理時間。\n\n### 成功條件\n每批平均時間降低至少 10%。\n\n### 觀察\n- 2030-04-01 @obs(o-01) @group(A) @metric(duration) @value(20) @unit(min) 原流程\n- 2030-04-02 @obs(o-02) @group(B) @metric(duration) @value(17) @unit(min) 新流程\n\n## 每月檢查流程\n\n@type(review) @id(r-01) @status(active) @review(2030-04-30) @interval(1m)\n\n確認哪些步驟可以省略。\n`;
+      const frame = document.getElementById("editor");
+      const logEl = document.getElementById("log");
+      const sessionKey = "local-test-session";
+      let note = { uuid: "note-1", content: { text: SAMPLE, appData: { "org.standardnotes.sn": { locked: false } } } };
+      let streamMessageId = null;
+
+      function log(msg) {
+        logEl.textContent = `[${new Date().toISOString()}] ${msg}\n` + logEl.textContent;
+      }
+
+      function sendContext(metaOnly = false) {
+        if (!streamMessageId) return;
+        const payload = {
+          action: "reply",
+          original: { messageId: streamMessageId },
+          data: { item: { ...note, isMetadataUpdate: metaOnly } },
+        };
+        frame.contentWindow.postMessage(payload, "*");
+      }
+
+      window.addEventListener("message", (event) => {
+        const msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (!msg || !msg.action) return;
+        log(`<- ${msg.action}`);
+        if (msg.action === "stream-context-item") {
+          streamMessageId = msg.messageId;
+          sendContext(false);
+        } else if (msg.action === "save-items") {
+          const item = msg.data?.items?.[0];
+          if (item?.content?.text !== undefined) {
+            note.content.text = item.content.text;
+            log(`saved ${note.content.text.length} chars`);
+          }
+        }
+      });
+
+      frame.addEventListener("load", () => {
+        frame.contentWindow.postMessage({ action: "component-registered", sessionKey, data: { platform: "web" } }, "*");
+      });
+
+      document.getElementById("btn-sample").addEventListener("click", () => {
+        note = { uuid: "note-sample", content: { text: SAMPLE, appData: { "org.standardnotes.sn": { locked: false } } } };
+        sendContext(false);
+      });
+      document.getElementById("btn-empty").addEventListener("click", () => {
+        note = { uuid: "note-empty", content: { text: "", appData: { "org.standardnotes.sn": { locked: false } } } };
+        sendContext(false);
+      });
+      document.getElementById("btn-lock").addEventListener("click", () => {
+        const cur = note.content.appData["org.standardnotes.sn"].locked;
+        note.content.appData["org.standardnotes.sn"].locked = !cur;
+        sendContext(true);
+      });
+    </script>
+  </body>
+</html>

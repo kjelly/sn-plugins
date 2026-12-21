@@ -1,0 +1,151 @@
+import { expect, test } from "bun:test";
+import { JournalDocumentStore } from "../src/document/JournalDocumentStore.ts";
+import { JournalHostBridge, type EditorKitFactory, type HostNote } from "../src/standardnotes/JournalHostBridge.ts";
+import type { EditorKitDelegate } from "../src/standardnotes/AndroidCompatibleEditorKit.ts";
+import { ISSUE_36_SAMPLE } from "./parser.test.ts";
+
+function createFakeHost(options: { failSave?: boolean } = {}) {
+  let delegate!: EditorKitDelegate;
+  const saved: Array<{ uuid?: string; text: string }> = [];
+  const timers: Array<{ id: number; fn: () => void; cleared: boolean }> = [];
+  let nextTimerId = 1;
+  let shouldFail = Boolean(options.failSave);
+
+  const factory: EditorKitFactory = (d) => {
+    delegate = d;
+    return {
+      saveItemWithPresave(note: HostNote, presave?: () => void) {
+        if (shouldFail) throw new Error("host save failed");
+        presave?.();
+        saved.push({ uuid: note.uuid, text: String(note.content?.text ?? "") });
+      },
+      dispose() {
+        // noop
+      },
+    };
+  };
+
+  const scheduler = {
+    setTimeout(fn: () => void) {
+      const entry = { id: nextTimerId++, fn, cleared: false };
+      timers.push(entry);
+      return entry.id as unknown as ReturnType<typeof globalThis.setTimeout>;
+    },
+    clearTimeout(id: ReturnType<typeof globalThis.setTimeout>) {
+      const t = timers.find((x) => x.id === (id as unknown as number));
+      if (t) t.cleared = true;
+    },
+  };
+
+  const flushTimers = () => {
+    for (const t of timers.slice()) {
+      if (!t.cleared) {
+        t.cleared = true;
+        t.fn();
+      }
+    }
+  };
+
+  const deliver = async (note: HostNote) => {
+    await delegate.onNoteValueChange?.(note);
+    if (!note.isMetadataUpdate) {
+      delegate.setEditorRawText(typeof note.content?.text === "string" ? note.content.text : "");
+    }
+  };
+
+  const toggleLock = (locked: boolean) => {
+    delegate.onNoteLockToggle?.(locked);
+  };
+
+  const setFail = (v: boolean) => {
+    shouldFail = v;
+  };
+
+  return { factory, scheduler, saved, flushTimers, deliver, toggleLock, setFail };
+}
+
+test("host bridge: opening blank/plain/unknown notes and locking/theme never trigger writes", async () => {
+  const store = new JournalDocumentStore();
+  const host = createFakeHost();
+  const bridge = new JournalHostBridge(store, host.factory, () => undefined, host.scheduler);
+  bridge.start();
+
+  await host.deliver({ uuid: "empty-1", content: { text: "" } });
+  expect(store.getParsed().kind).toBe("empty");
+  host.flushTimers();
+  expect(host.saved.length).toBe(0);
+
+  await host.deliver({ uuid: "plain-1", content: { text: "# Plain\n\nDo not touch." } });
+  expect(store.getParsed().kind).toBe("plain-markdown");
+  host.toggleLock(true);
+  host.toggleLock(false);
+  host.flushTimers();
+  expect(host.saved.length).toBe(0);
+
+  await host.deliver({ uuid: "unk-1", content: { text: "# Future\n\n@journal(99) @year(2099)\n" } });
+  expect(store.getParsed().kind).toBe("unknown-version");
+  host.flushTimers();
+  expect(host.saved.length).toBe(0);
+
+  bridge.dispose();
+});
+
+test("host bridge: remote update while dirty triggers conflict and stops auto-overwrite", async () => {
+  const store = new JournalDocumentStore();
+  const host = createFakeHost();
+  const bridge = new JournalHostBridge(store, host.factory, () => undefined, host.scheduler);
+  bridge.start();
+
+  await host.deliver({ uuid: "j-1", content: { text: ISSUE_36_SAMPLE } });
+  const localText = ISSUE_36_SAMPLE + "\n## 本地新增\n\nlocal.\n";
+  const applied = store.applyFullText({ noteUuid: "j-1", revision: store.getSnapshot().revision }, localText);
+  expect(applied.ok).toBe(true);
+  bridge.scheduleSave(localText);
+
+  const remoteText = ISSUE_36_SAMPLE + "\n## 遠端更新\n\nremote.\n";
+  await host.deliver({ uuid: "j-1", content: { text: remoteText } });
+  expect(store.getSnapshot().pendingRemote).toBe(remoteText);
+  host.flushTimers();
+  expect(host.saved.length).toBe(0);
+
+  // Resolve by keeping remote.
+  expect(store.resolveConflict("accept-remote")).toBe(true);
+  expect(store.getSnapshot().text).toBe(remoteText);
+  bridge.dispose();
+});
+
+test("host bridge: note switch cancels pending save; save failure retains draft and supports retry", async () => {
+  const store = new JournalDocumentStore();
+  const host = createFakeHost({ failSave: true });
+  const bridge = new JournalHostBridge(store, host.factory, () => undefined, host.scheduler);
+  bridge.start();
+
+  await host.deliver({ uuid: "j-a", content: { text: ISSUE_36_SAMPLE } });
+  const editA = ISSUE_36_SAMPLE + "\nedit A\n";
+  store.applyFullText({ noteUuid: "j-a", revision: store.getSnapshot().revision }, editA);
+  bridge.scheduleSave(editA);
+
+  // Fail save -> error status, draft retained.
+  host.flushTimers();
+  expect(bridge.getState().saveStatus).toBe("error");
+  expect(store.getSnapshot().text).toBe(editA);
+
+  // Retry succeeds.
+  host.setFail(false);
+  expect(bridge.retrySave()).toBe(true);
+  expect(bridge.getState().saveStatus).toBe("sent");
+  expect(bridge.getState().hostConfirmed).toBe(false);
+  expect(host.saved.length).toBe(1);
+  expect(host.saved[0].uuid).toBe("j-a");
+
+  // Pending save on j-a must NOT leak into j-b after note switch.
+  const editA2 = editA + "more\n";
+  store.applyFullText({ noteUuid: "j-a", revision: store.getSnapshot().revision }, editA2);
+  bridge.scheduleSave(editA2);
+  await host.deliver({ uuid: "j-b", content: { text: "# B\n\n@journal(1) @year(2030)\n" } });
+  host.flushTimers();
+  expect(host.saved.length).toBe(1);
+  expect(store.getSnapshot().noteUuid).toBe("j-b");
+
+  bridge.dispose();
+});
