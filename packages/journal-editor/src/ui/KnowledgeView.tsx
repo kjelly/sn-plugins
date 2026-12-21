@@ -16,6 +16,8 @@ export function KnowledgeView({
   onRestore,
   onOpenRecord,
   onJumpToSource,
+  onPreviewBlock,
+  onExtractKnowledge,
 }: {
   doc: ParsedDocument;
   filters: FilterState;
@@ -30,6 +32,8 @@ export function KnowledgeView({
   onRestore: (recordId: string) => void;
   onOpenRecord: (record: JournalRecord) => void;
   onJumpToSource: (line: number) => void;
+  onPreviewBlock: (record: JournalRecord) => void;
+  onExtractKnowledge: (record: JournalRecord) => void;
 }) {
   const items = doc.records.filter((r) => r.type === "mistake" || r.type === "insight");
   const filtered = items.filter((r) => matchesFilters(r, filters));
@@ -159,6 +163,12 @@ export function KnowledgeView({
                   {selected.archivedDate && <span className="je-muted"> · 封存於 {selected.archivedDate}</span>}
                 </div>
                 <div className="je-actions">
+                  <button type="button" className="je-btn je-btn-ghost" onClick={() => onPreviewBlock(selected)}>
+                    區塊預覽
+                  </button>
+                  <button type="button" className="je-btn je-btn-ghost" onClick={() => onExtractKnowledge(selected)}>
+                    提煉知識
+                  </button>
                   <button type="button" className="je-btn je-btn-ghost" onClick={() => onJumpToSource(selected.headingLine)}>
                     原文 L{selected.headingLine}
                   </button>

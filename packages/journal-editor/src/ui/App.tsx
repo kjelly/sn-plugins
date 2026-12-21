@@ -12,6 +12,7 @@ import {
   buildCorrectObservationCommand,
   buildCreateRecordCommand,
   buildExperimentStageReviewCommand,
+  buildExtractKnowledgeCommand,
   buildFillMissingIdCommand,
   buildPauseExperimentCommand,
   buildReopenDecisionCommand,
@@ -47,10 +48,11 @@ import { DecisionsView } from "./DecisionsView.tsx";
 import { ExperimentsView } from "./ExperimentsView.tsx";
 import { DEFAULT_FILTERS, type FilterState } from "./filterHelpers.tsx";
 import { KnowledgeView } from "./KnowledgeView.tsx";
-import { CarryOverModal, ExportModal } from "./Modals.tsx";
+import { BlockPreviewModal, CarryOverModal, ExportModal, ExtractKnowledgeModal } from "./Modals.tsx";
 import { QueueView } from "./QueueView.tsx";
 import { ReviewsView } from "./ReviewsView.tsx";
-import { SourceView } from "./SourceView.tsx";
+import { SourceView, type SourceDraftGuard } from "./SourceView.tsx";
+import { emptyBlockSearch, type BlockSearchState } from "../search/blockSearch.ts";
 
 function downloadMarkdown(filename: string, text: string): void {
   const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
@@ -86,6 +88,12 @@ export function App() {
   const savedQueueScrollRef = useRef<number>(0);
   const [jumpToLine, setJumpToLine] = useState<number | null>(null);
   const [formDirty, setFormDirty] = useState(false);
+  const [sourceDirty, setSourceDirty] = useState(false);
+  const sourceScrollRef = useRef(0);
+  const [blockSearch, setBlockSearch] = useState<BlockSearchState>(emptyBlockSearch);
+  const [previewBlock, setPreviewBlock] = useState<JournalRecord | null>(null);
+  const [extractRecordId, setExtractRecordId] = useState<string | null>(null);
+  const extractGuardRef = useRef<SourceDraftGuard | null>(null);
   const [toast, setToast] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const [newYear, setNewYear] = useState(() => new Date().getFullYear());
@@ -113,6 +121,12 @@ export function App() {
         lastNoteUuidRef.current = next.noteUuid;
         setSelectedId(null);
         setFormDirty(false);
+        setSourceDirty(false);
+        sourceScrollRef.current = 0;
+        setBlockSearch(emptyBlockSearch());
+        setPreviewBlock(null);
+        setExtractRecordId(null);
+        extractGuardRef.current = null;
         setReturnToQueue(false);
         setHeaderPreviewOpen(false);
         setMergeOpen(false);
@@ -189,13 +203,17 @@ export function App() {
     return true;
   };
 
-  const applyFullText = (nextText: string): boolean => {
-    const applied = store.applyFullText({ noteUuid: snap.noteUuid, revision: snap.revision }, nextText);
+  const applyFullText = (
+    nextText: string,
+    guard: SourceDraftGuard = { noteUuid: snap.noteUuid, revision: snap.revision },
+  ): boolean => {
+    const applied = store.applyFullText(guard, nextText);
     if (!applied.ok) {
       notify(applied.error, "error");
       return false;
     }
     bridgeRef.current?.scheduleSave(applied.text);
+    setSourceDirty(false);
     notify("已套用原文變更");
     return true;
   };
@@ -216,20 +234,22 @@ export function App() {
 
   const switchTab = (next: NavTab) => {
     if (next === tab) return;
-    if (formDirty) {
-      const discard = window.confirm("表單尚有未儲存變更，確定捨棄並切換分頁嗎？");
+    if (formDirty || sourceDirty) {
+      const discard = window.confirm("尚有未儲存的表單或原文草稿變更，確定捨棄並切換分頁嗎？");
       if (!discard) return;
       setFormDirty(false);
+      setSourceDirty(false);
     }
     setReturnToQueue(false);
     setTab(next);
   };
 
   const openRecord = (record: JournalRecord, fromQueue = false) => {
-    if (formDirty) {
-      const discard = window.confirm("表單尚有未儲存變更，確定捨棄並切換紀錄嗎？");
+    if (formDirty || sourceDirty) {
+      const discard = window.confirm("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？");
       if (!discard) return;
       setFormDirty(false);
+      setSourceDirty(false);
     }
     if (fromQueue) {
       savedQueueScrollRef.current = window.scrollY;
@@ -240,6 +260,45 @@ export function App() {
     else if (record.type === "experiment") setTab("experiments");
     else if (record.type === "review") setTab("reviews");
     else setTab("knowledge");
+  };
+
+  const openBlockPreview = (record: JournalRecord) => {
+    setPreviewBlock(record);
+  };
+
+  const openExtraction = (record: JournalRecord) => {
+    extractGuardRef.current = { noteUuid: snap.noteUuid, revision: snap.revision };
+    setExtractRecordId(record.id);
+  };
+
+  const recordExtraction = (
+    recordId: string,
+    input: { knowledgeCode: string; extractionTitle?: string },
+  ): boolean => {
+    const guard = extractGuardRef.current;
+    if (!guard) return false;
+    if (guard.noteUuid !== snap.noteUuid || guard.revision !== snap.revision) {
+      notify("來源或文件版本已變更，已停止回寫；請複製提煉內容後關閉視窗。", "error");
+      return false;
+    }
+    const result = buildExtractKnowledgeCommand(doc, recordId, { ...input, today });
+    if (!result.ok) {
+      notify(result.error, "error");
+      return false;
+    }
+    if (result.noop) {
+      notify(result.edit.description || "無變更");
+      return true;
+    }
+    const applied = store.applyCommand(guard, result.edit);
+    if (!applied.ok) {
+      notify(applied.error, "error");
+      return false;
+    }
+    bridgeRef.current?.scheduleSave(applied.text);
+    notify(result.edit.description);
+    extractGuardRef.current = { noteUuid: snap.noteUuid, revision: snap.revision + 1 };
+    return true;
   };
 
   const handleBackToQueue = () => {
@@ -477,11 +536,20 @@ export function App() {
             text={snap.text}
             parsed={doc}
             readOnly={readOnly}
+            noteUuid={snap.noteUuid}
+            revision={snap.revision}
             jumpToLine={jumpToLine}
             onJumpHandled={() => setJumpToLine(null)}
             onApplySource={applyFullText}
             onFillMissingId={() => undefined}
             onDownloadMarkdown={() => downloadMarkdown("note.md", snap.text)}
+            blockSearch={blockSearch}
+            onBlockSearchChange={setBlockSearch}
+            onOpenRecord={() => undefined}
+            onPreviewBlock={() => undefined}
+            initialScrollTop={sourceScrollRef.current}
+            onScrollPosition={(top) => { sourceScrollRef.current = top; }}
+            onDirtyChange={setSourceDirty}
           />
         </main>
       )}
@@ -497,11 +565,20 @@ export function App() {
             text={snap.text}
             parsed={doc}
             readOnly={readOnly}
+            noteUuid={snap.noteUuid}
+            revision={snap.revision}
             jumpToLine={jumpToLine}
             onJumpHandled={() => setJumpToLine(null)}
             onApplySource={applyFullText}
             onFillMissingId={() => undefined}
             onDownloadMarkdown={() => downloadMarkdown(`journal-unknown-${doc.header?.rawVersion ?? "v"}.md`, snap.text)}
+            blockSearch={blockSearch}
+            onBlockSearchChange={setBlockSearch}
+            onOpenRecord={() => undefined}
+            onPreviewBlock={() => undefined}
+            initialScrollTop={sourceScrollRef.current}
+            onScrollPosition={(top) => { sourceScrollRef.current = top; }}
+            onDirtyChange={setSourceDirty}
           />
         </main>
       )}
@@ -590,6 +667,8 @@ export function App() {
                 showBack={returnToQueue}
                 onBack={handleBackToQueue}
                 onJumpToSource={handleJumpToSource}
+                onPreviewBlock={openBlockPreview}
+                onExtractKnowledge={openExtraction}
                 onCreate={(title, reviewDate, tags) => {
                   const res = buildCreateRecordCommand(doc, { type: "decision", title, reviewDate: reviewDate || undefined, tags });
                   if (commitCommand(res) && res.ok && res.edit.recordId) {
@@ -626,6 +705,8 @@ export function App() {
                 showBack={returnToQueue}
                 onBack={handleBackToQueue}
                 onJumpToSource={handleJumpToSource}
+                onPreviewBlock={openBlockPreview}
+                onExtractKnowledge={openExtraction}
                 onCreate={(title, startDate, reviewDate, tags) => {
                   const res = buildCreateRecordCommand(doc, {
                     type: "experiment",
@@ -675,6 +756,8 @@ export function App() {
                 showBack={returnToQueue}
                 onBack={handleBackToQueue}
                 onJumpToSource={handleJumpToSource}
+                onPreviewBlock={openBlockPreview}
+                onExtractKnowledge={openExtraction}
                 onCreate={(title, reviewDate, interval, freeBody, tags) => {
                   const res = buildCreateRecordCommand(doc, {
                     type: "review",
@@ -713,6 +796,8 @@ export function App() {
                 onDirtyChange={setFormDirty}
                 onJumpToSource={handleJumpToSource}
                 onOpenRecord={(r) => openRecord(r, false)}
+                onPreviewBlock={openBlockPreview}
+                onExtractKnowledge={openExtraction}
                 onCreate={(type, title, refs, tags) => {
                   const res = buildCreateRecordCommand(doc, { type, title, refs, tags });
                   if (commitCommand(res) && res.ok && res.edit.recordId) {
@@ -736,6 +821,8 @@ export function App() {
                 text={snap.text}
                 parsed={doc}
                 readOnly={readOnly}
+                noteUuid={snap.noteUuid}
+                revision={snap.revision}
                 jumpToLine={jumpToLine}
                 onJumpHandled={() => setJumpToLine(null)}
                 onApplySource={applyFullText}
@@ -743,6 +830,13 @@ export function App() {
                   commitCommand(buildFillMissingIdCommand(doc, parseKey));
                 }}
                 onDownloadMarkdown={() => downloadMarkdown(`journal-${doc.header?.year ?? "note"}.md`, snap.text)}
+                blockSearch={blockSearch}
+                onBlockSearchChange={setBlockSearch}
+                onOpenRecord={(record) => openRecord(record, false)}
+                onPreviewBlock={openBlockPreview}
+                initialScrollTop={sourceScrollRef.current}
+                onScrollPosition={(top) => { sourceScrollRef.current = top; }}
+                onDirtyChange={setSourceDirty}
               />
             )}
           </main>
@@ -755,6 +849,30 @@ export function App() {
           rawText={snap.text}
           onClose={() => setExportOpen(false)}
           onNotify={(m) => notify(m)}
+        />
+      )}
+
+      {previewBlock && (
+        <BlockPreviewModal
+          record={previewBlock}
+          rawText={snap.text}
+          onClose={() => setPreviewBlock(null)}
+          onNotify={(m) => notify(m)}
+        />
+      )}
+
+      {extractRecordId && doc.recordsById.get(extractRecordId) && (
+        <ExtractKnowledgeModal
+          record={doc.recordsById.get(extractRecordId)!}
+          year={doc.header?.year}
+          today={today}
+          readOnly={structuredDisabled}
+          onClose={() => {
+            setExtractRecordId(null);
+            extractGuardRef.current = null;
+          }}
+          onNotify={(m, kind) => notify(m, kind)}
+          onRecord={(input) => recordExtraction(extractRecordId, input)}
         />
       )}
 

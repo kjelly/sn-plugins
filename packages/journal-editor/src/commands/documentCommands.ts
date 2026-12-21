@@ -1335,6 +1335,48 @@ export function buildSkipReviewCommand(
   return replaceRecordSlice(record, updated, `跳過回顧「${record.title}」`, evId);
 }
 
+/**
+ * Appends an `@action(extract)` event to an existing record's 回顧歷史 without touching
+ * predictions, outcomes, status or dates. The same source record + knowledge code is
+ * recorded at most once; repeats return a no-op result.
+ */
+export function buildExtractKnowledgeCommand(
+  doc: ParsedDocument,
+  recordId: string,
+  input: { knowledgeCode: string; extractionTitle?: string; today: string; now?: Date; eventId?: string },
+): CommandResult {
+  const found = getRecordOrFail(doc, recordId);
+  if (!found.ok) return found;
+  const record = found.record;
+  const code = input.knowledgeCode.trim();
+  if (!code) return { ok: false, error: "提煉紀錄需要知識代碼" };
+  if (/[\r\n]/.test(code)) return { ok: false, error: "知識代碼不可包含換行" };
+  if (!isValidLocalDate(input.today)) return { ok: false, error: `無效的提煉日期：${input.today}` };
+
+  if (hasEventId(record, input.eventId)) {
+    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
+  }
+  const existing = record.events.find(
+    (ev) => ev.action === "extract" && (ev.fields.knowledge ?? "").trim() === code,
+  );
+  if (existing) {
+    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: `知識代碼「${code}」已於此來源記錄，未重複寫入`, recordId } };
+  }
+
+  const now = input.now ?? new Date();
+  const evId = makeEventId(input.eventId);
+  const le = doc.lineEnding;
+  const title = input.extractionTitle?.trim();
+  const details = [`knowledge: ${code}`, ...(title ? [`title: ${title}`] : [])];
+  const updated = appendLineToH3List(
+    record.rawText,
+    "回顧歷史",
+    formatEventBlock(input.today, evId, "extract", `提煉知識「${title || code}」`, details, le, nowIso(now)),
+    le,
+  );
+  return replaceRecordSlice(record, updated, `記錄提煉「${title || code}」（${code}）`, evId);
+}
+
 export function buildCancelReviewCommand(
   doc: ParsedDocument,
   recordId: string,

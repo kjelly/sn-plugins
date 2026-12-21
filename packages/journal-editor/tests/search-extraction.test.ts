@@ -1,0 +1,201 @@
+import { expect, test } from "bun:test";
+import { applyMinimalEdit, buildExtractKnowledgeCommand } from "../src/commands/documentCommands.ts";
+import { JournalDocumentStore } from "../src/document/JournalDocumentStore.ts";
+import {
+  buildExtractionMarkdown,
+  extractionCodeOf,
+  findExtractionEvents,
+  isOpenRecord,
+} from "../src/extraction/knowledgeExtraction.ts";
+import { parseJournalDocument } from "../src/parser/markdownParser.ts";
+import { emptyBlockSearch, searchBlocks } from "../src/search/blockSearch.ts";
+import { isStaleSourceDraft } from "../src/ui/SourceView.tsx";
+import { ISSUE_36_SAMPLE } from "./parser.test.ts";
+
+const SEARCH_SAMPLE = `# 2030 年度日誌
+
+@journal(1) @year(2030)
+
+## Re\u0301sume\u0301 工作
+
+@type(decision) @id(d-01) @status(pending)
+
+### 理由
+
+Cafe\u0301 流程
+
+## 同名標題
+
+@type(decision) @id(d-02) @status(pending)
+
+### 理由
+
+同名內容
+
+## 同名標題
+
+@type(decision) @id(d-03) @status(pending)
+
+### 理由
+
+同名內容
+
+## 無 ID 紀錄
+
+@type(decision) @status(pending)
+
+### 理由
+
+未編號內容
+`;
+
+test("block search matches exact ID, normalized body text, and AND-ed filters", () => {
+  const doc = parseJournalDocument(SEARCH_SAMPLE);
+  expect(doc.kind).toBe("journal");
+
+  expect(searchBlocks(doc, emptyBlockSearch())).toHaveLength(0);
+  expect(searchBlocks(doc, { id: "d-01", text: "", type: "all" }).map((r) => r.record.id)).toEqual(["d-01"]);
+  expect(searchBlocks(doc, { id: "d-0", text: "", type: "all" })).toHaveLength(0);
+  expect(searchBlocks(doc, { id: "D-01", text: "", type: "all" })).toHaveLength(0);
+
+  expect(searchBlocks(doc, { id: "", text: "CAFÉ", type: "all" }).map((r) => r.record.id)).toEqual(["d-01"]);
+  expect(searchBlocks(doc, { id: "", text: "同名內容", type: "all" }).map((r) => r.record.id)).toEqual([
+    "d-02",
+    "d-03",
+  ]);
+  expect(searchBlocks(doc, { id: "d-02", text: "同名內容", type: "all" }).map((r) => r.record.id)).toEqual([
+    "d-02",
+  ]);
+  expect(searchBlocks(doc, { id: "d-02", text: "Café", type: "all" })).toHaveLength(0);
+  expect(searchBlocks(doc, { id: "", text: "同名", type: "review" })).toHaveLength(0);
+
+  const snippet = searchBlocks(doc, { id: "", text: "Café", type: "all" })[0]?.snippet ?? "";
+  expect(snippet).toContain("café");
+
+  const withoutId = doc.records.find((r) => !r.hasExplicitId);
+  expect(withoutId).toBeDefined();
+  expect(withoutId!.id).toBe("");
+  expect(withoutId!.parseKey).toContain("missing:");
+  expect(searchBlocks(doc, { id: withoutId!.parseKey, text: "", type: "all" })).toHaveLength(0);
+});
+
+test("extraction Markdown is standalone and marks open sources for validation", () => {
+  const doc = parseJournalDocument(ISSUE_36_SAMPLE);
+  const record = doc.recordsById.get("d-01");
+  expect(record).toBeDefined();
+  expect(isOpenRecord(record!)).toBe(true);
+
+  const result = buildExtractionMarkdown(
+    record!,
+    2030,
+    {
+      title: "批次處理原則",
+      coreClaim: "每週批次處理可降低重複操作。",
+      nextStep: "再觀察兩週。",
+    },
+    "2030-04-10",
+  );
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.markdown).toContain("# 批次處理原則");
+  expect(result.markdown).toContain("## 核心主張");
+  expect(result.markdown).toContain("## 適用條件與限制");
+  expect(result.markdown).toContain("## 證據摘要");
+  expect(result.markdown).toContain("## 來源");
+  expect(result.markdown).toContain("2030 年日誌");
+  expect(result.markdown).toContain("ID d-01");
+  expect(result.markdown).toContain("待驗證");
+  expect(result.markdown).not.toContain("初次提交");
+  expect(result.markdown).not.toContain("比較兩種整理流程");
+  expect(result.markdown).not.toContain("@event");
+
+  expect(buildExtractionMarkdown(record!, 2030, { title: "", coreClaim: "x" }, "2030-04-10").ok).toBe(false);
+  expect(buildExtractionMarkdown(record!, 2030, { title: "x", coreClaim: " " }, "2030-04-10").ok).toBe(false);
+  expect(buildExtractionMarkdown(record!, 2030, { title: "x", coreClaim: "y" }, "no-date").ok).toBe(false);
+});
+
+test("recording an extraction appends one history event and leaves source facts untouched", () => {
+  const doc = parseJournalDocument(ISSUE_36_SAMPLE);
+  const before = doc.recordsById.get("d-01")!;
+  const command = buildExtractKnowledgeCommand(doc, "d-01", {
+    knowledgeCode: "K-batch-01",
+    extractionTitle: "批次處理原則",
+    today: "2030-04-10",
+    eventId: "ev-extract-01",
+    now: new Date("2030-04-10T09:00:00Z"),
+  });
+  expect(command.ok).toBe(true);
+  if (!command.ok) return;
+
+  const updatedText = applyMinimalEdit(ISSUE_36_SAMPLE, command.edit);
+  const updated = parseJournalDocument(updatedText);
+  const after = updated.recordsById.get("d-01")!;
+  const events = findExtractionEvents(after);
+  expect(events).toHaveLength(1);
+  expect(events[0].id).toBe("ev-extract-01");
+  expect(events[0].date).toBe("2030-04-10");
+  expect(extractionCodeOf(events[0])).toBe("K-batch-01");
+  expect(events[0].fields.title).toBe("批次處理原則");
+  expect(after.status).toBe(before.status);
+  expect(after.reviewDate).toBe(before.reviewDate);
+  expect(after.prediction?.confidence).toBe(before.prediction?.confidence);
+  expect(after.sections.get("預期結果")?.body).toBe(before.sections.get("預期結果")?.body);
+  expect(updated.recordsById.get("e-01")?.rawText).toBe(doc.recordsById.get("e-01")?.rawText);
+
+  const duplicate = buildExtractKnowledgeCommand(updated, "d-01", {
+    knowledgeCode: "K-batch-01",
+    today: "2030-04-11",
+  });
+  expect(duplicate.ok).toBe(true);
+  expect(duplicate.ok && duplicate.noop).toBe(true);
+
+  const sameEvent = buildExtractKnowledgeCommand(updated, "d-01", {
+    knowledgeCode: "K-other",
+    today: "2030-04-10",
+    eventId: "ev-extract-01",
+    now: new Date("2030-04-10T09:00:00Z"),
+  });
+  expect(sameEvent.ok).toBe(true);
+  expect(sameEvent.ok && sameEvent.noop).toBe(true);
+
+  const secondCode = buildExtractKnowledgeCommand(updated, "d-01", {
+    knowledgeCode: "K-batch-02",
+    today: "2030-04-11",
+  });
+  expect(secondCode.ok).toBe(true);
+  if (!secondCode.ok) return;
+  expect(secondCode.noop).not.toBe(true);
+});
+
+test("extraction command rejects invalid codes and dates", () => {
+  const doc = parseJournalDocument(ISSUE_36_SAMPLE);
+  expect(buildExtractKnowledgeCommand(doc, "d-01", { knowledgeCode: "  ", today: "2030-04-10" }).ok).toBe(false);
+  expect(buildExtractKnowledgeCommand(doc, "d-01", { knowledgeCode: "K\n1", today: "2030-04-10" }).ok).toBe(false);
+  expect(buildExtractKnowledgeCommand(doc, "d-01", { knowledgeCode: "K-1", today: "not-a-date" }).ok).toBe(false);
+  expect(buildExtractKnowledgeCommand(doc, "missing", { knowledgeCode: "K-1", today: "2030-04-10" }).ok).toBe(false);
+});
+
+test("a captured source draft becomes stale after a note switch or remote update", () => {
+  expect(isStaleSourceDraft({ noteUuid: "note-1", revision: 2 }, { noteUuid: "note-1", revision: 2 })).toBe(false);
+  expect(isStaleSourceDraft({ noteUuid: "note-1", revision: 2 }, { noteUuid: "note-1", revision: 3 })).toBe(true);
+  expect(isStaleSourceDraft({ noteUuid: "note-1", revision: 2 }, { noteUuid: "note-2", revision: 2 })).toBe(true);
+
+  const store = new JournalDocumentStore();
+  store.initialize("note-1", ISSUE_36_SAMPLE, false);
+  const first = store.getSnapshot();
+  const command = buildExtractKnowledgeCommand(first.parsed, "d-01", {
+    knowledgeCode: "K-stale",
+    today: "2030-04-10",
+  });
+  expect(command.ok).toBe(true);
+  if (!command.ok) return;
+
+  expect(store.receiveRemote(`${ISSUE_36_SAMPLE}\n`)).toBe("accepted");
+  const applied = store.applyCommand({ noteUuid: first.noteUuid, revision: first.revision }, command.edit);
+  expect(applied.ok).toBe(false);
+
+  store.initialize("note-2", ISSUE_36_SAMPLE, false);
+  const second = store.getSnapshot();
+  const switched = store.applyCommand({ noteUuid: first.noteUuid, revision: second.revision }, command.edit);
+  expect(switched.ok).toBe(false);
+});

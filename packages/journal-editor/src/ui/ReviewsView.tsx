@@ -21,6 +21,8 @@ export function ReviewsView({
   onArchive,
   onRestore,
   onJumpToSource,
+  onPreviewBlock,
+  onExtractKnowledge,
   onBack,
   showBack,
 }: {
@@ -41,6 +43,8 @@ export function ReviewsView({
   onArchive: (recordId: string) => void;
   onRestore: (recordId: string) => void;
   onJumpToSource: (line: number) => void;
+  onPreviewBlock: (record: JournalRecord) => void;
+  onExtractKnowledge: (record: JournalRecord) => void;
   onBack: () => void;
   showBack: boolean;
 }) {
@@ -164,6 +168,12 @@ export function ReviewsView({
                   <span className="je-muted">{selected.id}</span>
                 </div>
                 <div className="je-actions">
+                  <button type="button" className="je-btn je-btn-ghost" onClick={() => onPreviewBlock(selected)}>
+                    區塊預覽
+                  </button>
+                  <button type="button" className="je-btn je-btn-ghost" onClick={() => onExtractKnowledge(selected)}>
+                    提煉知識
+                  </button>
                   <button type="button" className="je-btn je-btn-ghost" onClick={() => onJumpToSource(selected.headingLine)}>
                     原文 L{selected.headingLine}
                   </button>

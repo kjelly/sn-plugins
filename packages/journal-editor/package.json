@@ -15,7 +15,7 @@
     "build": "mise exec -- vite build",
     "lint": "mise exec -- eslint src tests",
     "typecheck": "mise exec -- tsc --noEmit && mise exec -- tsc --project tsconfig.tests.json --noEmit",
-    "test:unit": "mise exec -- bun test --timeout 30000 ./tests/parser.test.ts ./tests/scheduler.test.ts ./tests/commands.test.ts ./tests/export-carryover.test.ts ./tests/p1-knowledge-analytics.test.ts",
+    "test:unit": "mise exec -- bun test --timeout 30000 ./tests/parser.test.ts ./tests/scheduler.test.ts ./tests/commands.test.ts ./tests/export-carryover.test.ts ./tests/p1-knowledge-analytics.test.ts ./tests/search-extraction.test.ts",
     "test:integration": "mise exec -- bun test --timeout 30000 ./tests/integration.test.ts",
     "bench:perf": "mise exec -- bun run scripts/benchmark-journal.mjs",
     "dev": "mise exec -- vite",
