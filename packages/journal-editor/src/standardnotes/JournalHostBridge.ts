@@ -57,6 +57,7 @@ export class JournalHostBridge {
   private disposed = false;
   private pendingSaveTimer?: BridgeTimer;
   private pendingSaveText?: string;
+  private pendingSaveNote?: HostNote;
   private pendingSaveNoteUuid?: string;
   private saveGeneration = 0;
   private saveStatus: SaveStatus = "idle";
@@ -86,6 +87,7 @@ export class JournalHostBridge {
       this.pendingSaveTimer = undefined;
     }
     this.pendingSaveText = undefined;
+    this.pendingSaveNote = undefined;
     this.pendingSaveNoteUuid = undefined;
     this.saveGeneration += 1;
   }
@@ -121,6 +123,7 @@ export class JournalHostBridge {
     const generation = this.saveGeneration;
     const targetUuid = snap.noteUuid;
     this.pendingSaveText = text;
+    this.pendingSaveNote = this.latestNote;
     this.pendingSaveNoteUuid = targetUuid;
     this.saveStatus = "pending";
     this.lastError = undefined;
@@ -129,6 +132,7 @@ export class JournalHostBridge {
     this.pendingSaveTimer = this.scheduler.setTimeout(() => {
       if (this.disposed || generation !== this.saveGeneration) return;
       this.pendingSaveTimer = undefined;
+      const targetNote = this.pendingSaveNote;
       const latestSnap = this.store.getSnapshot();
       if (
         latestSnap.locked
@@ -136,13 +140,14 @@ export class JournalHostBridge {
         || !latestSnap.dirty
         || latestSnap.noteUuid !== targetUuid
         || latestSnap.text !== text
-        || !this.latestNote
+        || !targetNote
       ) {
         return;
       }
       this.pendingSaveText = undefined;
+      this.pendingSaveNote = undefined;
       this.pendingSaveNoteUuid = undefined;
-      this.sendSave(this.latestNote, text);
+      this.sendSave(targetNote, text);
     }, 300);
   }
 
@@ -156,6 +161,7 @@ export class JournalHostBridge {
 
   flush(): boolean {
     const text = this.pendingSaveText;
+    const targetNote = this.pendingSaveNote;
     const targetUuid = this.pendingSaveNoteUuid;
     if (text === undefined) return false;
     this.cancelPendingSave();
@@ -166,11 +172,11 @@ export class JournalHostBridge {
       || !snap.dirty
       || snap.noteUuid !== targetUuid
       || snap.text !== text
-      || !this.latestNote
+      || !targetNote
     ) {
       return false;
     }
-    return this.sendSave(this.latestNote, text);
+    return this.sendSave(targetNote, text);
   }
 
   start(): void {
@@ -185,13 +191,18 @@ export class JournalHostBridge {
         this.incomingKind = undefined;
         this.incomingNote = undefined;
 
+        if (kind === "initial-context") {
+          // Send the previous note's queued edit to the note it was made on,
+          // then replace the host note. Never retarget a save to the new note.
+          this.flush();
+          this.cancelPendingSave();
+        }
+
         if (incomingNote !== undefined) {
           this.latestNote = incomingNote;
         }
 
         if (kind === "initial-context") {
-          // Clear any queued save from the previous note before initializing the new note.
-          this.cancelPendingSave();
           this.saveStatus = "idle";
           this.lastError = undefined;
           this.store.initialize(incomingNote?.uuid, text, isLockedNote(incomingNote));

@@ -234,25 +234,29 @@ export function App() {
     }
   };
 
+  const confirmDiscardDrafts = (message: string): boolean => {
+    if (!formDirty && !sourceDirty) return true;
+    if (!window.confirm(message)) return false;
+    setFormDirty(false);
+    setSourceDirty(false);
+    return true;
+  };
+
   const switchTab = (next: NavTab) => {
     if (next === tab) return;
-    if (formDirty || sourceDirty) {
-      const discard = window.confirm("尚有未儲存的表單或原文草稿變更，確定捨棄並切換分頁嗎？");
-      if (!discard) return;
-      setFormDirty(false);
-      setSourceDirty(false);
-    }
+    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並切換分頁嗎？")) return;
     setReturnToQueue(false);
     setTab(next);
   };
 
+  const selectRecord = (recordId: string | null) => {
+    if (recordId === selectedId) return;
+    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？")) return;
+    setSelectedId(recordId);
+  };
+
   const openRecord = (record: JournalRecord, fromQueue = false) => {
-    if (formDirty || sourceDirty) {
-      const discard = window.confirm("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？");
-      if (!discard) return;
-      setFormDirty(false);
-      setSourceDirty(false);
-    }
+    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？")) return;
     if (fromQueue) {
       savedQueueScrollRef.current = window.scrollY;
       setReturnToQueue(true);
@@ -304,21 +308,23 @@ export function App() {
   };
 
   const handleBackToQueue = () => {
+    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並返回佇列嗎？")) return;
     setReturnToQueue(false);
     setTab("queue");
     requestAnimationFrame(() => window.scrollTo(0, savedQueueScrollRef.current));
   };
 
   const handleJumpToSource = (line: number) => {
+    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並前往原文嗎？")) return;
     setJumpToLine(line);
     setTab("source");
   };
 
   const handleQuickCreate = (type: RecordType) => {
-    if (type === "decision") setTab("decisions");
-    else if (type === "experiment") setTab("experiments");
-    else if (type === "review") setTab("reviews");
-    else setTab("knowledge");
+    if (type === "decision") switchTab("decisions");
+    else if (type === "experiment") switchTab("experiments");
+    else if (type === "review") switchTab("reviews");
+    else switchTab("knowledge");
   };
 
   const saveLabel = bridgeState.saveStatus === "pending"
@@ -669,7 +675,7 @@ export function App() {
                 filters={filters}
                 onFiltersChange={setFilters}
                 selectedId={selectedId}
-                onSelect={setSelectedId}
+                onSelect={selectRecord}
                 readOnly={structuredDisabled}
                 onDirtyChange={setFormDirty}
                 showBack={returnToQueue}
@@ -680,7 +686,7 @@ export function App() {
                 onCreate={(title, reviewDate, tags) => {
                   const res = buildCreateRecordCommand(doc, { type: "decision", title, reviewDate: reviewDate || undefined, tags });
                   if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    setSelectedId(res.edit.recordId);
+                    selectRecord(res.edit.recordId);
                   }
                 }}
                 onSaveEdit={(recordId, patch) => commitCommand(buildUpdateRecordCommand(doc, recordId, patch), recordId)}
@@ -707,7 +713,7 @@ export function App() {
                 filters={filters}
                 onFiltersChange={setFilters}
                 selectedId={selectedId}
-                onSelect={setSelectedId}
+                onSelect={selectRecord}
                 readOnly={structuredDisabled}
                 onDirtyChange={setFormDirty}
                 showBack={returnToQueue}
@@ -724,7 +730,7 @@ export function App() {
                     tags,
                   });
                   if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    setSelectedId(res.edit.recordId);
+                    selectRecord(res.edit.recordId);
                   }
                 }}
                 onSaveEdit={(recordId, patch) => commitCommand(buildUpdateRecordCommand(doc, recordId, patch), recordId)}
@@ -758,7 +764,7 @@ export function App() {
                 filters={filters}
                 onFiltersChange={setFilters}
                 selectedId={selectedId}
-                onSelect={setSelectedId}
+                onSelect={selectRecord}
                 readOnly={structuredDisabled}
                 onDirtyChange={setFormDirty}
                 showBack={returnToQueue}
@@ -776,7 +782,7 @@ export function App() {
                     tags,
                   });
                   if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    setSelectedId(res.edit.recordId);
+                    selectRecord(res.edit.recordId);
                   }
                 }}
                 onSaveEdit={(recordId, patch) => commitCommand(buildUpdateRecordCommand(doc, recordId, patch), recordId)}
@@ -799,7 +805,7 @@ export function App() {
                 filters={filters}
                 onFiltersChange={setFilters}
                 selectedId={selectedId}
-                onSelect={setSelectedId}
+                onSelect={selectRecord}
                 readOnly={structuredDisabled}
                 onDirtyChange={setFormDirty}
                 onJumpToSource={handleJumpToSource}
@@ -809,7 +815,7 @@ export function App() {
                 onCreate={(type, title, refs, tags) => {
                   const res = buildCreateRecordCommand(doc, { type, title, refs, tags });
                   if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    setSelectedId(res.edit.recordId);
+                    selectRecord(res.edit.recordId);
                   }
                 }}
                 onSaveEdit={(recordId, patch) => commitCommand(buildUpdateRecordCommand(doc, recordId, patch), recordId)}

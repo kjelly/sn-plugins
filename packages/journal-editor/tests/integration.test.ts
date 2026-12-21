@@ -136,7 +136,7 @@ test("store: a merge started against an older remote revision is rejected", () =
   expect(store.getSnapshot().baseText).toBe(secondRemote);
 });
 
-test("host bridge: note switch cancels pending save; save failure retains draft and supports retry", async () => {
+test("host bridge: note switch flushes the old note's pending save and never leaks into the new note", async () => {
   const store = new JournalDocumentStore();
   const host = createFakeHost({ failSave: true });
   const bridge = new JournalHostBridge(store, host.factory, () => undefined, host.scheduler);
@@ -159,15 +159,19 @@ test("host bridge: note switch cancels pending save; save failure retains draft 
   expect(bridge.getState().hostConfirmed).toBe(false);
   expect(host.saved.length).toBe(1);
   expect(host.saved[0].uuid).toBe("j-a");
+  expect(host.saved[0].text).toBe(editA);
 
-  // Pending save on j-a must NOT leak into j-b after note switch.
+  // The queued edit belongs to j-a. A note switch must save it there,
+  // not retarget it to j-b or discard it with the old note.
   const editA2 = editA + "more\n";
   store.applyFullText({ noteUuid: "j-a", revision: store.getSnapshot().revision }, editA2);
   bridge.scheduleSave(editA2);
   await host.deliver({ uuid: "j-b", content: { text: "# B\n\n@journal(1) @year(2030)\n" } });
   host.flushTimers();
-  expect(host.saved.length).toBe(1);
+  expect(host.saved.length).toBe(2);
+  expect(host.saved[1]).toEqual({ uuid: "j-a", text: editA2 });
   expect(store.getSnapshot().noteUuid).toBe("j-b");
+  expect(store.getSnapshot().dirty).toBe(false);
 
   bridge.dispose();
 });
