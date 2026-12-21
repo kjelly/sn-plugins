@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { continueMarkdownList } from "../src/editor/SourceListContinuation.ts";
 import { history, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { Compartment, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
 import { CanonicalDocument } from "../src/document/CanonicalDocument.ts";
@@ -214,3 +216,20 @@ assert.equal(shouldReportSourceSelection({ selectionSet: false, docChanged: true
 }
 
 console.log("Source history boundary: remote reset, equal-text reset, user history, and selection suppression passed");
+
+for (const [source, suffix] of [
+  ["* item", "- "],
+  ["+ [x] task", "- [ ] "],
+  ["> * quoted", "> - "],
+  ["- parent\n  + child", "  - "],
+  ["1. item", "2. "],
+]) {
+  const state = EditorState.create({
+    doc: source, selection: { anchor: source.length },
+    extensions: [markdown({ base: markdownLanguage })],
+  });
+  let result: EditorState | undefined;
+  assert.equal(continueMarkdownList({ state, dispatch(tr) { result = tr.state; } }), true);
+  assert.equal(result?.doc.toString(), source + "\n" + suffix);
+  assert.equal(result?.selection.main.head, result?.doc.length);
+}
