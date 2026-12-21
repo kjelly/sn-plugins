@@ -522,10 +522,91 @@ test.describe("Writing mode stability contract", () => {
     await cdp.send("Input.insertText", { text: "中文輸入" });
     await expectWritingStable(page, editor);
     await expect.poll(() => host.getLatestSavedText()).toContain("中文輸入");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await cdp.send("Input.imeSetComposition", {
+      text: "新",
+      selectionStart: 1,
+      selectionEnd: 1,
+    });
+    await cdp.send("Input.insertText", { text: "新" });
+    await expectWritingStable(page, editor);
+    await expect.poll(() => host.getLatestSavedText()).toContain("中文新輸入");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expectWritingStable(page, editor);
+    await expect.poll(() => host.getLatestSavedText()).not.toContain("中文新輸入");
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expectWritingStable(page, editor);
+    await expect.poll(() => host.getLatestSavedText()).toContain("中文新輸入");
+    await page.keyboard.press("End");
     await page.keyboard.press("Enter");
     await page.keyboard.type("完成");
     await expectWritingStable(page, editor);
     await expect.poll(() => host.getLatestSavedText()).toContain("完成");
+  });
+
+  test("mode switching preserves unedited source across LF, CRLF, callout, and unsupported syntax", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+
+    const lfRich = [
+      "# LF Fidelity",
+      "",
+      "| Name  | State |",
+      "| ----- | ----- |",
+      "| Alpha | Ready |",
+      "",
+      "- [ ] Open task",
+      "- [x] Done task",
+      "",
+      "```ts",
+      "const keep = 1;",
+      "```",
+      "",
+    ].join("\n");
+    await host.goto(lfRich, "writing-fidelity-lf", false);
+    await expectWritingStable(page, editor);
+    await expect(editor.frame.getByRole("dialog", { name: "Writing normalization required" })).toBeHidden();
+    await editor.switchMode("Source");
+    expect(await editor.getSourceText()).toBe(lfRich);
+    await editor.switchMode("Writing");
+    await expectWritingStable(page, editor);
+    await editor.switchMode("Source");
+    expect(await editor.getSourceText()).toBe(lfRich);
+    await expect.poll(() => host.getSaves()).toHaveLength(0);
+
+    const crlfDoc = "# CRLF Fidelity\r\n\r\nParagraph line.\r\n";
+    await host.goto(crlfDoc, "writing-fidelity-crlf", false);
+    const normalization = editor.frame.getByRole("dialog", { name: "Writing normalization required" });
+    await expect(normalization).toBeVisible();
+    await normalization.getByRole("button", { name: "留在 Source", exact: true }).click();
+    await expect(normalization).toBeHidden();
+    await expect(editor.sourcePane).toBeVisible();
+    expect(await editor.getSourceText()).toBe("# CRLF Fidelity\n\nParagraph line.\n");
+    await editor.switchMode("Writing");
+    await expect(normalization).toBeVisible();
+    await normalization.getByRole("button", { name: "留在 Source", exact: true }).click();
+    await expect(normalization).toBeHidden();
+    await expect.poll(() => host.getSaves()).toHaveLength(0);
+
+    const calloutDoc = "# Callout Fidelity\n\n> [!NOTE]\n> Callout body\n\n```text\nvalue\n```\n";
+    await host.goto(calloutDoc, "writing-fidelity-callout", false);
+    await expect(normalization).toBeVisible();
+    await normalization.getByRole("button", { name: "留在 Source", exact: true }).click();
+    await expect(normalization).toBeHidden();
+    await expect(editor.sourcePane).toBeVisible();
+    expect(await editor.getSourceText()).toBe(calloutDoc);
+    await expect.poll(() => host.getSaves()).toHaveLength(0);
+
+    const unsupportedDoc = "# Unsupported Fidelity\n\n<div class=\"raw\">Raw</div>\n";
+    await host.goto(unsupportedDoc, "writing-fidelity-unsupported", false);
+    await expect(editor.sourcePane).toBeVisible();
+    await expect(editor.writingPane).toBeHidden();
+    expect(await editor.getSourceText()).toBe(unsupportedDoc);
+    await editor.switchMode("Writing");
+    await expect(editor.sourcePane).toBeVisible();
+    expect(await editor.getSourceText()).toBe(unsupportedDoc);
+    await expect.poll(() => host.getSaves()).toHaveLength(0);
   });
 
   test("clean remote replacement does not reuse stale local proof or leave Writing", async ({ page }) => {
