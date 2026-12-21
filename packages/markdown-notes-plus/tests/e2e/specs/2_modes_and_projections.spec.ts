@@ -68,6 +68,26 @@ test.describe("Modes and Projections", () => {
     expect(await editor.getSourceText()).toBe(`[${url.replace("&", "\\&")}](${url.replace("&", "\\&")})\n`);
   });
 
+  test("Source pastes a URL literally over an in-paragraph selection", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    const url = "https://example.test/in-paragraph";
+    await host.goto("Original\n", "note-pasted-url-selection", false);
+    await editor.switchMode("Source");
+    await editor.sourceEditor.click();
+    await page.keyboard.press("ControlOrMeta+Home");
+    await page.keyboard.press("Shift+ArrowRight");
+    await editor.sourceEditor.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: clipboardData });
+      element.dispatchEvent(paste);
+    }, url);
+    // The selected "O" is replaced by the URL, not wrapped as [O](url).
+    await expect.poll(() => editor.getSourceText()).toBe(`${url}riginal\n`);
+  });
+
   test("Source identifies manual fixes and refreshes the location after an edit", async ({ page }) => {
     const host = new MockHost(page);
     const editor = new EditorPage(page);
@@ -98,6 +118,56 @@ test.describe("Modes and Projections", () => {
     await expect(editor.sourceSearchPanel).toHaveCount(0);
     await editor.sourceSearchButton.click();
     await expect(editor.sourceSearchPanel).toBeVisible();
+  });
+
+  test("Source replaces matches and preserves multiline edits through undo and redo", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    await host.goto("one cat\n\ntwo cat\n", "source-history", false);
+    await editor.switchMode("Source");
+    await editor.sourceSearchButton.click();
+    await editor.sourceSearchPanel.locator('input[name="search"]').fill("cat");
+    await editor.sourceSearchPanel.locator('input[name="replace"]').fill("dog");
+    await editor.sourceSearchPanel.locator('button[name="replaceAll"]').click();
+    const replaced = "one dog\n\ntwo dog\n";
+    await expect.poll(() => editor.getSourceText()).toBe(replaced);
+    await editor.sourceSearchPanel.locator('button[name="close"]').click();
+
+    await editor.sourceEditor.focus();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.type("new ");
+    const edited = "new two dog\n";
+    await expect.poll(() => editor.getSourceText()).toBe(edited);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => editor.getSourceText()).toBe(replaced);
+    await page.keyboard.press("Control+y");
+    await expect.poll(() => editor.getSourceText()).toBe(edited);
+    await editor.switchMode("Writing");
+    await expect(editor.writingEditor).toHaveText(edited.trim());
+    await editor.switchMode("Source");
+    await expect.poll(() => editor.getSourceText()).toBe(edited);
+  });
+
+  test("Source commits Chinese composition once", async ({ page, context, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP IME input requires Chromium.");
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    await host.goto("輸入：\n", "source-ime", false);
+    await editor.switchMode("Source");
+    await editor.sourceEditor.focus();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("End");
+    const cdp = await context.newCDPSession(page);
+    for (const text of ["zhong", "中文"]) {
+      await cdp.send("Input.imeSetComposition", {
+        text, selectionStart: text.length, selectionEnd: text.length,
+      });
+    }
+    await cdp.send("Input.insertText", { text: "中文" });
+    await expect.poll(() => editor.getSourceText()).toBe("輸入：中文\n");
+    await expect.poll(() => host.getLatestSavedText()).toBe("輸入：中文\n");
   });
 
   for (const initiallyLocked of [true, false]) {
