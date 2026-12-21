@@ -30,8 +30,9 @@ This starter intentionally keeps the release pipeline dependency-light: the repo
 The editor lives in its own package directory at
 `packages/markdown-notes-plus/`. It keeps the repository
 builder generic, so additional plugins can be added as sibling directories.
-The editor package currently builds a React/Vite runtime with EditorKit,
-Milkdown, CodeMirror 6, and Markmap. Its Bun test command remains a focused
+The editor package currently builds a React/Vite runtime with
+`@standardnotes/component-relay` (via `EditorKitBridge`), Milkdown, CodeMirror
+6, and Markmap. Its Bun test command remains a focused
 projection/legacy-compatibility suite; Standard Notes Web/Desktop/mobile host
 integration and complete CommonMark/GFM behavior are not claimed.
 
@@ -180,8 +181,8 @@ build and automation on Node until the full browser and device workflows have
 been validated under Bun.
 
 Keep `package-lock.json` as the sole package lock. A switch to `bun install`
-would require separate clean-install checks for both Standard Notes Git
-revisions, dependency lifecycle scripts, hook setup and audit coverage.
+would require separate clean-install checks for the pinned Standard Notes Git
+revision, dependency lifecycle scripts, hook setup and audit coverage.
 
 ```bash
 mise exec -- python3 scripts/build.py \

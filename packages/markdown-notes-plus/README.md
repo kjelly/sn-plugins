@@ -5,12 +5,16 @@
 > [docs/superpowers/plans/2026-09-16-writing-mode-stability-contract.md](docs/superpowers/plans/2026-09-16-writing-mode-stability-contract.md)。
 
 This package is a Vite-built React Standard Notes editor. The runtime entry is
-`src/main.tsx`; `EditorKitBridge` is the only package-owned host transport/save,
-lock, and theme notification owner and uses the pinned
-`@standardnotes/editor-kit` API. The old relay implementation remains in
-`src/index.ts` only for legacy compatibility tests and is not mounted by
-the runtime entry point; the React runtime imports only the named analysis
-exports it needs.
+`src/main.tsx`, which starts `EditorRuntime`, `EditorKitBridge`, and
+`EditorKitRuntime`. `EditorKitBridge` is the only package-owned host
+transport/save, lock, and theme notification owner. `EditorKitRuntime` wraps
+the pinned `@standardnotes/component-relay` package (`StandardNotesEditorKit`)
+for standard hosts (and `?sn-legacy-mobile-transport=1`), and uses the
+package-owned `AndroidCompatibleEditorKit` / `AndroidCompatibleComponentRelay`
+on Android hosts (or `?sn-android-compat=1`). `@standardnotes/editor-kit` is
+not used and has been removed from dependencies. `src/index.ts` only re-exports
+`App`, `CanonicalDocument`, `PositionMap`, `markdown/analysis`, and
+`EditorKitBridge`; it does not contain a legacy relay implementation.
 
 The durable source is the exact Markdown string in `CanonicalDocument` and
 Standard Notes `content.text`. Milkdown owns Writing mode, CodeMirror 6 owns
@@ -86,7 +90,7 @@ completed task remains available in the Completed panel. Save scheduling is
 owned by `EditorKitBridge`; the app flushes pending edits on blur, hidden-page,
 unload, and teardown. A save request
 already sent to the Standard Notes host cannot be cancelled or treated as host
-confirmation because the pinned EditorKit API exposes neither capability.
+confirmation because the pinned `@standardnotes/component-relay` transport exposes neither capability.
 
 Current-section selection is anchored to the exact heading position from
 Source or Outline mode and is reconciled through canonical edit maps. Writing
@@ -99,8 +103,9 @@ Limitations:
   blockquotes, nested containers, fences, HTML blocks, tables, and Setext
   headings), but it is not a complete CommonMark/GFM parser. Unsupported
   Markdown remains source-only and is preserved verbatim.
-- EditorKit behavior has been checked against the pinned package source and
-  local build, but not against every Standard Notes Web/Desktop/mobile host.
+- Host transport behavior has been checked against the pinned
+  `@standardnotes/component-relay` source and local build, but not against
+  every Standard Notes Web/Desktop/mobile host.
 - Host-level integration and real sync race semantics remain acceptance work.
 
 Install the package lock and run the local checks with:
@@ -118,6 +123,60 @@ All documented test entry points are Mise tasks; use `mise tasks ls` to list
 them. `mise run test:unit` intentionally runs the existing Bun compatibility/projection
 regression suite. It does not claim full browser or Standard Notes host
 integration coverage.
+
+## Standard Notes SDK & Dependency Audit
+
+- **Production SDK**: `@standardnotes/component-relay` (`2.3.2`, pinned at
+  `github:standardnotes/component-relay#164428640ba59e31e7ca3ca932b7d7521594f17c`)
+  is the only active Standard Notes SDK dependency. It is imported by
+  `src/standardnotes/EditorKitRuntime.ts` (`StandardNotesEditorKit`) for
+  standard hosts and `?sn-legacy-mobile-transport=1`. Android hosts (and
+  `?sn-android-compat=1`) use the package-owned `AndroidCompatibleEditorKit` /
+  `AndroidCompatibleComponentRelay`.
+- **Removed unused SDK**: `@standardnotes/editor-kit` (`2.3.3`, previously
+  pinned at `626d7a6e63d4ada48be36676c466fea46d7709d3`) had zero imports in
+  `src/`, `tests/`, `scripts/`, or `vite.config.ts` and has been removed.
+- **Tests**: Unit and integration tests inject fake `EditorKitFactory` /
+  `EditorKitDelegate` implementations into `EditorKitBridge` and do not import
+  `@standardnotes/*`.
+- **`jsonwebtoken` paths and reachability**:
+  - `jsonwebtoken@8.5.1` (High: `GHSA-8cf7-32gw-wr33`, `GHSA-hjrf-2m68-5959`,
+    `GHSA-qwph-4952-7xr6`):
+    `@standardnotes/component-relay@2.3.2` → `@standardnotes/features@1.54.0` →
+    `@standardnotes/auth@3.19.4` → `jsonwebtoken@8.5.1`.
+  - `jsonwebtoken@9.0.3` (not flagged):
+    `@standardnotes/component-relay@2.3.2` → `@standardnotes/features@1.54.0` →
+    `@standardnotes/security@1.17.4` → `jsonwebtoken@9.0.3`.
+  - `@standardnotes/component-relay/dist/dist.js` is a prebuilt Webpack bundle
+    containing only `lib/ComponentRelay.ts`, `lib/Logger.ts`, `lib/Utils.ts`,
+    `lib/Types/*`, and `uuid`; its `.d.ts` files only `import type` from
+    `@standardnotes/snjs`. Neither `dist/dist.js` nor the built editor assets
+    under `dist/assets/*.js` contain `jsonwebtoken`, `@standardnotes/auth`,
+    `@standardnotes/features`, or `@standardnotes/security`.
+    `jsonwebtoken@8.5.1` is unreachable in the browser runtime.
+- **Post-change production audit (`mise exec -- npm audit --omit=dev`)**:
+  13 vulnerabilities (3 low, 9 moderate, 1 high), down from 14 after removing
+  `@standardnotes/editor-kit`. The sole High finding is the unbundled
+  `jsonwebtoken@8.5.1` path above (causing moderate transitive findings on
+  `@standardnotes/auth`, `@standardnotes/features`, and
+  `@standardnotes/component-relay`). Remaining unrelated findings are `css-what`
+  (moderate, via `markmap-lib`) and `katex` (low, via `markmap-lib` and
+  `mermaid`).
+- **Decision & residual risk**:
+  - Upstream `standardnotes/component-relay` HEAD (`632daf1a`, `2.4.1`) was not
+    adopted because it still pins `@standardnotes/features@1.54.0` (so it does
+    not remove `jsonwebtoken@8.5.1`) while introducing unrelated `ttag`,
+    scroll-to-bottom, and caret-restoration changes.
+  - No npm `overrides` were added for `jsonwebtoken` v9 or
+    `@standardnotes/features` to avoid an unvalidated major-version override on
+    `@standardnotes/auth@3.19.4` for code that is not bundled or executed.
+  - Residual risk: `npm audit --omit=dev` continues to report the unbundled
+    `jsonwebtoken@8.5.1` advisory chain until the transitive dependency is
+    updated or removed.
+- **Follow-up tracking conditions**:
+  Revisit when upstream `standardnotes/component-relay` updates
+  `@standardnotes/features` to `>=1.58.2` (or removes it), or if this package
+  migrates standard hosts to a package-owned relay with full host validation.
 
 ## Standard Notes Web host E2E
 
