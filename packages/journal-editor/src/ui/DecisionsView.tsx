@@ -137,7 +137,7 @@ export function DecisionsView({
   const [reopenDate, setReopenDate] = useState("");
   const [reopenReason, setReopenReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
-  const { conflict, markDirty, clearDraft } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, clearDraft, formProps } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
@@ -317,50 +317,50 @@ export function DecisionsView({
                   ))}
                 </div>
               ) : (
-                <div className="je-form">
+                <div className="je-form" {...formProps}>
                   <div className="je-form-grid">
                     <label>
                       標題
-                      <input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); markDirty(); }} />
+                      <input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); }} />
                     </label>
                     <label>
                       回顧日
-                      <input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); markDirty(); }} />
+                      <input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); }} />
                     </label>
                     <label>
                       標籤
-                      <input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); markDirty(); }} />
+                      <input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); }} />
                     </label>
                   </div>
-                  <label>背景<textarea className="je-textarea" disabled={blocked} value={background} onChange={(e) => { setBackground(e.target.value); markDirty(); }} /></label>
-                  <label>候選方案<textarea className="je-textarea" disabled={blocked} value={options} onChange={(e) => { setOptions(e.target.value); markDirty(); }} /></label>
-                  <label>選擇（提交必填）<textarea className="je-textarea" disabled={blocked} value={choice} onChange={(e) => { setChoice(e.target.value); markDirty(); }} /></label>
-                  <label>理由（提交必填）<textarea className="je-textarea" disabled={blocked} value={rationale} onChange={(e) => { setRationale(e.target.value); markDirty(); }} /></label>
-                  <label>預期結果（提交必填）<textarea className="je-textarea" disabled={blocked} value={expected} onChange={(e) => { setExpected(e.target.value); markDirty(); }} /></label>
-                  <label>失效條件<textarea className="je-textarea" disabled={blocked} value={invalidation} onChange={(e) => { setInvalidation(e.target.value); markDirty(); }} /></label>
+                  <label>背景<textarea className="je-textarea" disabled={blocked} value={background} onChange={(e) => { setBackground(e.target.value); }} /></label>
+                  <label>候選方案<textarea className="je-textarea" disabled={blocked} value={options} onChange={(e) => { setOptions(e.target.value); }} /></label>
+                  <label>選擇（提交必填）<textarea className="je-textarea" disabled={blocked} value={choice} onChange={(e) => { setChoice(e.target.value); }} /></label>
+                  <label>理由（提交必填）<textarea className="je-textarea" disabled={blocked} value={rationale} onChange={(e) => { setRationale(e.target.value); }} /></label>
+                  <label>預期結果（提交必填）<textarea className="je-textarea" disabled={blocked} value={expected} onChange={(e) => { setExpected(e.target.value); }} /></label>
+                  <label>失效條件<textarea className="je-textarea" disabled={blocked} value={invalidation} onChange={(e) => { setInvalidation(e.target.value); }} /></label>
 
                   <div className="je-subpanel">
                     <label className="je-checkbox">
-                      <input type="checkbox" disabled={blocked} checked={predEnabled} onChange={(e) => { setPredEnabled(e.target.checked); markDirty(); }} />
+                      <input type="checkbox" disabled={blocked} checked={predEnabled} onChange={(e) => { setPredEnabled(e.target.checked); }} />
                       包含二元預測（提交時凍結快照）
                     </label>
                     {predEnabled && (
                       <div className="je-form-grid">
                         <label>
                           成立機率（0–100 整數）
-                          <input type="number" min={0} max={100} className="je-input" disabled={blocked} value={predConfidence} onChange={(e) => { setPredConfidence(e.target.value); markDirty(); }} />
+                          <input type="number" min={0} max={100} className="je-input" disabled={blocked} value={predConfidence} onChange={(e) => { setPredConfidence(e.target.value); }} />
                         </label>
                         <label>
                           截止日
-                          <input type="date" className="je-input" disabled={blocked} value={predDeadline} onChange={(e) => { setPredDeadline(e.target.value); markDirty(); }} />
+                          <input type="date" className="je-input" disabled={blocked} value={predDeadline} onChange={(e) => { setPredDeadline(e.target.value); }} />
                         </label>
                         <label className="je-span-all">
                           命題
-                          <input className="je-input" disabled={blocked} value={predProp} onChange={(e) => { setPredProp(e.target.value); markDirty(); }} />
+                          <input className="je-input" disabled={blocked} value={predProp} onChange={(e) => { setPredProp(e.target.value); }} />
                         </label>
                         <label className="je-span-all">
                           判定標準
-                          <input className="je-input" disabled={blocked} value={predCriteria} onChange={(e) => { setPredCriteria(e.target.value); markDirty(); }} />
+                          <input className="je-input" disabled={blocked} value={predCriteria} onChange={(e) => { setPredCriteria(e.target.value); }} />
                         </label>
                       </div>
                     )}

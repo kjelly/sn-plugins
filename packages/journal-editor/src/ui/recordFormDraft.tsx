@@ -42,7 +42,11 @@ export function useRecordFormDraft(
     onDirtyChange(false);
   };
 
-  return { conflict, markDirty, clearDraft };
+  // Any field change inside this container marks the draft dirty, including
+  // action-specific fields added later, so none can be lost to a reload.
+  const formProps = { onChange: markDirty };
+
+  return { conflict, clearDraft, formProps };
 }
 
 export function RecordDraftConflictBanner({ onReload }: { onReload: () => void }) {

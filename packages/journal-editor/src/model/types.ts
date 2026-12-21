@@ -117,7 +117,7 @@ export interface MetricDefinition {
 }
 
 export interface JournalRecord {
-  /** Internal key stable within a single parse pass (falls back to line index if ID missing). */
+  /** Stable key for explicit IDs; falls back to the heading line when the ID is missing. */
   parseKey: string;
   type: RecordType;
   id: string;

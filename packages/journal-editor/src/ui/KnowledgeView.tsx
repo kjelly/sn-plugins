@@ -49,7 +49,7 @@ export function KnowledgeView({
   const [refsText, setRefsText] = useState("");
   const [tagsText, setTagsText] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
-  const { conflict, markDirty, clearDraft } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, clearDraft, formProps } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
@@ -185,11 +185,11 @@ export function KnowledgeView({
 
               {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
 
-              <div className="je-form">
+              <div className="je-form" {...formProps}>
                 <div className="je-form-grid">
-                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); markDirty(); }} /></label>
-                  <label>引用 ID（@ref，空白分隔）<input className="je-input" disabled={blocked} value={refsText} onChange={(e) => { setRefsText(e.target.value); markDirty(); }} /></label>
-                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); markDirty(); }} /></label>
+                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); }} /></label>
+                  <label>引用 ID（@ref，空白分隔）<input className="je-input" disabled={blocked} value={refsText} onChange={(e) => { setRefsText(e.target.value); }} /></label>
+                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); }} /></label>
                 </div>
 
                 {Object.entries(fields).map(([label, val]) => (
@@ -201,7 +201,6 @@ export function KnowledgeView({
                       value={val}
                       onChange={(e) => {
                         setFields((prev) => ({ ...prev, [label]: e.target.value }));
-                        markDirty();
                       }}
                     />
                   </label>

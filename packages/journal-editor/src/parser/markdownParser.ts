@@ -906,7 +906,9 @@ export function parseJournalDocument(rawText: string): ParsedDocument {
     const rawId = singleValues.id ?? "";
     const hasExplicitId = rawId !== "";
     const recordId = hasExplicitId ? rawId : "";
-    const parseKey = hasExplicitId ? `id:${rawId}@${lines[start.idx].lineNumber}` : `missing:${lines[start.idx].lineNumber}`;
+    // Explicit IDs are the record's stable identity across edits to other records.
+    // Missing IDs fall back to the heading line because no stable key exists yet.
+    const parseKey = hasExplicitId ? `id:${rawId}` : `missing:${lines[start.idx].lineNumber}`;
 
     if (!hasExplicitId) {
       recDiagnostics.push({
@@ -1214,6 +1216,10 @@ export function parseJournalDocument(rawText: string): ParsedDocument {
 
   for (const [id, list] of idOccurrences) {
     if (list.length <= 1) continue;
+    // Duplicate IDs are invalid and blocking; keep their render keys unique.
+    for (const rec of list) {
+      rec.parseKey = `${rec.parseKey}@${rec.headingLine}`;
+    }
     for (const rec of list) {
       const diag: Diagnostic = {
         code: "duplicate-id",

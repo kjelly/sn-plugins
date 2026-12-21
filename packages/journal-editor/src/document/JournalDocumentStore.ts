@@ -208,8 +208,13 @@ export class JournalDocumentStore {
     return "conflict";
   }
 
-  resolveConflict(choice: "accept-remote" | "keep-local" | "apply-merged", mergedText?: string): boolean {
+  resolveConflict(
+    choice: "accept-remote" | "keep-local" | "apply-merged",
+    mergedText?: string,
+    guardRevision?: number,
+  ): boolean {
     if (this.locked || this.pendingRemote === undefined) return false;
+    if (guardRevision !== undefined && guardRevision !== this.revision) return false;
     const remote = this.pendingRemote;
     if (choice === "accept-remote") {
       this.text = remote;

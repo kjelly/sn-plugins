@@ -67,7 +67,7 @@ export function ReviewsView({
   const [body, setBody] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [reopenDate, setReopenDate] = useState("");
-  const { conflict, markDirty, clearDraft } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, clearDraft, formProps } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
@@ -188,14 +188,14 @@ export function ReviewsView({
                 </div>
               </div>
               {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
-              <div className="je-form">
+              <div className="je-form" {...formProps}>
                 <div className="je-form-grid">
-                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); markDirty(); }} /></label>
-                  <label>回顧日<input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); markDirty(); }} /></label>
-                  <label>週期（如 1m）<input className="je-input" disabled={blocked} value={interval} onChange={(e) => { setInterval(e.target.value); markDirty(); }} /></label>
-                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); markDirty(); }} /></label>
+                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); }} /></label>
+                  <label>回顧日<input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); }} /></label>
+                  <label>週期（如 1m）<input className="je-input" disabled={blocked} value={interval} onChange={(e) => { setInterval(e.target.value); }} /></label>
+                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); }} /></label>
                 </div>
-                <label>內容<textarea className="je-textarea" disabled={blocked} value={body} onChange={(e) => { setBody(e.target.value); markDirty(); }} /></label>
+                <label>內容<textarea className="je-textarea" disabled={blocked} value={body} onChange={(e) => { setBody(e.target.value); }} /></label>
                 <div className="je-actions">
                   <button
                     type="button"

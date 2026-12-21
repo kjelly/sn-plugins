@@ -114,6 +114,28 @@ test("host bridge: remote update while dirty triggers conflict and stops auto-ov
   bridge.dispose();
 });
 
+test("store: a merge started against an older remote revision is rejected", () => {
+  const store = new JournalDocumentStore();
+  store.initialize("j-merge", ISSUE_36_SAMPLE);
+  store.applyFullText(
+    { noteUuid: "j-merge", revision: store.getSnapshot().revision },
+    ISSUE_36_SAMPLE + "\nlocal\n",
+  );
+  const firstRemote = ISSUE_36_SAMPLE + "\nremote one\n";
+  expect(store.receiveRemote(firstRemote)).toBe("conflict");
+  const mergeStartedAt = store.getSnapshot().revision;
+
+  const secondRemote = ISSUE_36_SAMPLE + "\nremote two\n";
+  expect(store.receiveRemote(secondRemote)).toBe("conflict");
+  expect(store.resolveConflict("apply-merged", "merged", mergeStartedAt)).toBe(false);
+  expect(store.getSnapshot().pendingRemote).toBe(secondRemote);
+  expect(store.getSnapshot().text).toContain("local");
+
+  expect(store.resolveConflict("apply-merged", "merged", store.getSnapshot().revision)).toBe(true);
+  expect(store.getSnapshot().text).toBe("merged");
+  expect(store.getSnapshot().baseText).toBe(secondRemote);
+});
+
 test("host bridge: note switch cancels pending save; save failure retains draft and supports retry", async () => {
   const store = new JournalDocumentStore();
   const host = createFakeHost({ failSave: true });

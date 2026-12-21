@@ -102,6 +102,7 @@ export function App() {
   const [carryOverOpen, setCarryOverOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeDraft, setMergeDraft] = useState("");
+  const mergeRevisionRef = useRef<number | null>(null);
   const lastNoteUuidRef = useRef<string | undefined>(undefined);
 
   const notify = (text: string, kind: "info" | "error" = "info") => {
@@ -130,6 +131,7 @@ export function App() {
         setReturnToQueue(false);
         setHeaderPreviewOpen(false);
         setMergeOpen(false);
+        mergeRevisionRef.current = null;
       }
       setSnap(next);
     });
@@ -405,6 +407,7 @@ export function App() {
               disabled={snap.locked}
               onClick={() => {
                 setMergeDraft(snap.text);
+                mergeRevisionRef.current = snap.revision;
                 setMergeOpen(true);
               }}
             >
@@ -424,12 +427,12 @@ export function App() {
         </div>
       )}
 
-      {mergeOpen && snap.pendingRemote !== undefined && (
+      {mergeOpen && snap.pendingRemote !== undefined && mergeRevisionRef.current === snap.revision && (
         <div className="je-modal-backdrop" role="dialog" aria-modal="true" aria-label="人工合併衝突">
           <div className="je-modal je-modal-wide">
             <div className="je-panel-head">
               <h2 className="je-subtitle">版本衝突比較與人工合併</h2>
-              <button type="button" className="je-btn je-btn-ghost" onClick={() => setMergeOpen(false)}>關閉</button>
+              <button type="button" className="je-btn je-btn-ghost" onClick={() => { setMergeOpen(false); mergeRevisionRef.current = null; }}>關閉</button>
             </div>
             <div className="je-diff-grid">
               <div>
@@ -447,16 +450,21 @@ export function App() {
                 className="je-btn je-btn-primary"
                 disabled={snap.locked}
                 onClick={() => {
-                  if (store.resolveConflict("apply-merged", mergeDraft)) {
+                  if (store.resolveConflict("apply-merged", mergeDraft, mergeRevisionRef.current ?? -1)) {
                     bridgeRef.current?.scheduleSave(mergeDraft);
                     setMergeOpen(false);
+                    mergeRevisionRef.current = null;
                     notify("已套用人工合併結果");
+                  } else {
+                    setMergeOpen(false);
+                    mergeRevisionRef.current = null;
+                    notify("遠端版本已再次更新或筆記已鎖定，已取消套用；請重新開啟人工合併", "error");
                   }
                 }}
               >
                 套用合併結果
               </button>
-              <button type="button" className="je-btn je-btn-ghost" onClick={() => setMergeOpen(false)}>取消</button>
+              <button type="button" className="je-btn je-btn-ghost" onClick={() => { setMergeOpen(false); mergeRevisionRef.current = null; }}>取消</button>
             </div>
           </div>
         </div>

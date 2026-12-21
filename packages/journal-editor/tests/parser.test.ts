@@ -161,6 +161,17 @@ test("plain-text offline round-trip updates details, counts, and queue", () => {
   expect(queue.upcoming.map((i) => i.record.id)).toEqual(["d-01", "r-01"]);
 });
 
+test("explicit record keys stay stable when a preceding record gains lines", () => {
+  const before = parseJournalDocument(ISSUE_36_SAMPLE);
+  const expanded = ISSUE_36_SAMPLE.replace("### 選擇\n先試行批次處理。", "### 選擇\n先試行批次處理。\n新增一行。");
+  const after = parseJournalDocument(expanded);
+  expect(after.recordsById.get("e-01")?.headingLine).toBeGreaterThan(
+    before.recordsById.get("e-01")!.headingLine,
+  );
+  expect(after.recordsById.get("e-01")?.parseKey).toBe(before.recordsById.get("e-01")?.parseKey);
+  expect(after.recordsById.get("d-01")?.parseKey).toBe("id:d-01");
+});
+
 test("detects unit mismatch and non-finite numeric observation values", () => {
   const docText = `# 2030 年度日誌
 
