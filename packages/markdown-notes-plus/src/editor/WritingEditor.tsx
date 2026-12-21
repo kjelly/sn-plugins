@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ctx, MilkdownPlugin } from "@milkdown/ctx";
 import { Editor, defaultValueCtx, editorViewCtx, editorViewOptionsCtx, EditorStateReady, EditorViewReady, parserCtx, ParserReady, remarkStringifyOptionsCtx, rootCtx, serializerCtx, SerializerReady } from "@milkdown/core";
-import { commonmark, linkSchema, remarkPreserveEmptyLinePlugin } from "@milkdown/preset-commonmark";
+import { commonmark, docSchema, linkSchema, remarkMarker, remarkPreserveEmptyLinePlugin } from "@milkdown/preset-commonmark";
 import { gfm } from "@milkdown/preset-gfm";
 import { history } from "@milkdown/plugin-history";
 import { listener, listenerCtx } from "@milkdown/plugin-listener";
-import { $prose } from "@milkdown/utils";
+import { $node, $prose } from "@milkdown/utils";
 import { Plugin, PluginKey } from "@milkdown/prose/state";
 import type { EditorState } from "@milkdown/prose/state";
 import { type Node as ProseNode } from "@milkdown/prose/model";
@@ -66,11 +66,31 @@ export type WritingEditorProps = {
   onRedoWholeNote?: () => void;
 };
 
-/** Writing must not enable CommonMark's synthetic empty-line HTML marker. */
-const excludedWritingCommonmark = new Set(remarkPreserveEmptyLinePlugin);
+/** Writing owns empty-line preservation and canonical marker normalization. */
+const excludedWritingCommonmark = new Set([
+  ...remarkPreserveEmptyLinePlugin,
+  ...remarkMarker,
+]);
 const filteredWritingCommonmark = commonmark.filter(
   (plugin) => !excludedWritingCommonmark.has(plugin),
 );
+
+/** Keep trailing empty paragraphs so Writing's blank-line codec stays lossless. */
+export const writingDocSchema = $node("doc", () => ({
+  content: "block+",
+  parseMarkdown: {
+    match: ({ type }) => type === "root",
+    runner: (state, node, type) => {
+      state.injectRoot(node, type);
+    },
+  },
+  toMarkdown: {
+    match: (node) => node.type.name === "doc",
+    runner: (state, node) => {
+      state.injectRoot("root", node.content);
+    },
+  },
+}));
 
 /** Prevent sanitized empty hrefs from remaining native navigation sinks. */
 export const writingLinkSchema = linkSchema.extendSchema((previous) => (ctx) => {
@@ -89,8 +109,9 @@ export const writingLinkSchema = linkSchema.extendSchema((previous) => (ctx) => 
   };
 });
 
-/** Writing's CommonMark preset, with the link renderer owned by Writing. */
+/** Writing's CommonMark preset, with the doc and link schemas owned by Writing. */
 export const writingCommonmark: MilkdownPlugin[] = filteredWritingCommonmark.map((plugin) => {
+  if (plugin === docSchema) return writingDocSchema;
   if (plugin === linkSchema[0]) return writingLinkSchema[0];
   if (plugin === linkSchema[1]) return writingLinkSchema[1];
   return plugin;

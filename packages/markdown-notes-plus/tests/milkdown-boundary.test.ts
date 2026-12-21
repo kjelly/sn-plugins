@@ -17,7 +17,7 @@ import { applyWritingOriginTransaction, assessWritingMutation, assessWritingRoun
 import { writingCommandPlan, type WritingCommandName } from "../src/editor/WritingCommandPlan";
 import { taskOrdinalAtDocumentPosition, WritingControlRegistry } from "../src/editor/WritingTaskControls";
 import { EditorKitBridge, type EditorKitDelegate } from "../src/standardnotes/EditorKitBridge";
-import { configureWritingEditor, replaceAllWithOrigin, synchronizeWritingEditorValue, writingCommonmark, writingLinkSchema } from "../src/editor/WritingEditor";
+import { configureWritingEditor, replaceAllWithOrigin, synchronizeWritingEditorValue, writingCommonmark, writingDocSchema, writingLinkSchema } from "../src/editor/WritingEditor";
 import { scanWritingNormalization, WRITING_CODEC_OPTIONS } from "../src/markdown/writingNormalization.ts";
 import { remarkWritingEmptyTaskListItem } from "../src/markdown/writingTaskCodec.ts";
 import { remarkWritingBlankLines } from "../src/markdown/writingBlankLines.ts";
@@ -30,7 +30,13 @@ function createWritingEnvironment(plugins: MilkdownPlugin[] = writingCommonmark,
   // Mirror the production Writing preset's schema boundary. This helper does
   // not run Milkdown's browser lifecycle; it only makes parser/serializer
   // assertions against the same filtered preset that WritingEditor installs.
-  const writingCommonmarkSchema = plugins.filter((plugin) => commonmarkSchema.includes(plugin) || plugin === writingLinkSchema[0] || plugin === writingLinkSchema[1]);
+  const writingCommonmarkSchema = plugins.filter(
+    (plugin) =>
+      commonmarkSchema.includes(plugin) ||
+      plugin === writingDocSchema ||
+      plugin === writingLinkSchema[0] ||
+      plugin === writingLinkSchema[1],
+  );
   for (const plugin of [...writingCommonmarkSchema, ...gfmSchema]) {
     const handler = plugin(context);
     if (handler) void handler();
