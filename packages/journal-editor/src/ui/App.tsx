@@ -133,6 +133,8 @@ export function App() {
         setHeaderPreviewOpen(false);
         setMergeOpen(false);
         mergeRevisionRef.current = null;
+        // A pasted carry-over preview belongs to the note it was opened on.
+        setCarryOverOpen(false);
       }
       setSnap(next);
     });

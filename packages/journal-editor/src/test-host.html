@@ -91,6 +91,8 @@
           note = { uuid, content: { text, appData: { "org.standardnotes.sn": { locked } } } };
           refreshTextarea();
           log(`set note ${uuid} (${text.length} chars)`);
+          // Deliver the new context item so the editor sees a real note switch.
+          sendContext(false);
         },
         updateCurrentNote(text) {
           log(`remote update (${text.length} chars)`);

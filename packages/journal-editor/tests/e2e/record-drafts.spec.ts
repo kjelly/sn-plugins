@@ -226,4 +226,65 @@ test.describe("record drafts across save and state actions", () => {
     await expect(editor.getByLabel("證據", { exact: true })).toHaveValue("");
     expect(await saveCount(page)).toBe(savesBeforeRemote);
   });
+
+  test("carry-over preview is invalidated when the host switches notes", async ({ page }) => {
+    const editor = await boot(page);
+    await editor.getByRole("button", { name: "跨年移轉", exact: true }).click();
+    const modal = editor.getByRole("dialog", { name: "跨年移轉" });
+    const paste = [
+      "## 移轉後的新決策",
+      "",
+      "@type(decision) @id(d-carry) @status(pending) @review(2031-01-10)",
+      "",
+      "### 選擇",
+      "新年度再評估。",
+      "",
+      "### 理由",
+      "跨年移轉測試。",
+    ].join("\n");
+    await modal.getByPlaceholder("在此貼上 H2 紀錄區塊...").fill(paste);
+    await expect(modal.getByRole("button", { name: /確認匯入 1 筆新增項目/ })).toBeEnabled();
+
+    const savesBeforeSwitch = await saveCount(page);
+    await page.evaluate(() =>
+      window.__SN_MOCK_HOST__.setNote(
+        "# 2031 年度日誌\n\n@journal(1) @year(2031)\n\n## B 的決策\n\n@type(decision) @id(b-01) @status(pending) @review(2031-06-01)\n\n### 選擇\nB 選擇。\n\n### 理由\nB 理由。\n",
+        "note-b",
+      ),
+    );
+
+    // The preview belongs to note A; switching must discard it instead of
+    // applying A's paste to note B.
+    await expect(modal).toHaveCount(0);
+    expect(await page.evaluate(() => window.__SN_MOCK_HOST__.getNoteText())).not.toContain("移轉後的新決策");
+    expect(await saveCount(page)).toBe(savesBeforeSwitch);
+
+    await editor.getByRole("button", { name: "跨年移轉", exact: true }).click();
+    await expect(modal.getByPlaceholder("在此貼上 H2 紀錄區塊...")).toHaveValue("");
+  });
+
+  test("extraction close and cancel guard unsaved claim and evidence", async ({ page }) => {
+    const editor = await boot(page);
+    await openTab(editor, "決策");
+    await selectRecord(editor, "要不要採用批次處理？");
+    await editor.getByRole("button", { name: "提煉知識", exact: true }).click();
+    const modal = editor.getByRole("dialog", { name: "提煉知識" });
+    await modal.getByLabel("核心主張*").fill("跨年後應先試行批次處理。");
+    await modal.getByLabel("證據摘要").fill("工作紀錄 12 筆。");
+
+    let closePrompt = "";
+    page.once("dialog", async (dialog) => {
+      closePrompt = dialog.message();
+      await dialog.dismiss();
+    });
+    await modal.getByRole("button", { name: "關閉", exact: true }).click();
+    await expect(modal).toBeVisible();
+    expect(closePrompt).toContain("提煉");
+    await expect(modal.getByLabel("核心主張*")).toHaveValue("跨年後應先試行批次處理。");
+    await expect(modal.getByLabel("證據摘要")).toHaveValue("工作紀錄 12 筆。");
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await modal.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(modal).toHaveCount(0);
+  });
 });

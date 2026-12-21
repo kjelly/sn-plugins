@@ -324,11 +324,32 @@ export function ExtractKnowledgeModal({
     }
   };
 
+  const draftSignature = JSON.stringify([
+    title,
+    coreClaim,
+    conditions,
+    evidence,
+    nextStep,
+    knowledgeCode,
+    extractionDate,
+  ]);
+  const savedSignatureRef = useRef(draftSignature);
+
   const recordExtraction = () => {
     if (!generated.ok || readOnly || !code || duplicate) return;
     if (onRecord({ knowledgeCode: code, extractionTitle: title.trim() })) {
       setRecordedCodes((prev) => (prev.includes(code) ? prev : [...prev, code]));
+      savedSignatureRef.current = draftSignature;
     }
+  };
+
+  // Both exits discard the local extraction form; keep the prompt for input
+  // that has not been written back yet.
+  const requestClose = () => {
+    if (savedSignatureRef.current !== draftSignature && !window.confirm("提煉內容尚未記錄，確定關閉並捨棄嗎？")) {
+      return;
+    }
+    onClose();
   };
 
   return (
@@ -336,7 +357,7 @@ export function ExtractKnowledgeModal({
       <div className="je-modal je-modal-wide">
         <div className="je-panel-head">
           <h2 className="je-subtitle">提煉知識：{record.title}</h2>
-          <button type="button" className="je-btn je-btn-ghost" onClick={onClose}>關閉</button>
+          <button type="button" className="je-btn je-btn-ghost" onClick={requestClose}>關閉</button>
         </div>
         <p className="je-muted">
           來源：{extractionTypeLabel(record.type)} ID {record.id}
@@ -403,7 +424,7 @@ export function ExtractKnowledgeModal({
           >
             記錄提煉
           </button>
-          <button type="button" className="je-btn je-btn-ghost" onClick={onClose}>取消</button>
+          <button type="button" className="je-btn je-btn-ghost" onClick={requestClose}>取消</button>
         </div>
 
         <h3 className="je-subtitle">既有提煉紀錄（{existing.length}）</h3>
