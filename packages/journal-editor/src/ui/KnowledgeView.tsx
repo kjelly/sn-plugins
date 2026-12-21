@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import type { JournalRecord, ParsedDocument } from "../model/types.ts";
 import { FilterBar, hasActiveFilters, matchesFilters, RECORD_TYPE_LABELS, type FilterState } from "./filterHelpers.tsx";
+import { RecordDraftConflictBanner, useRecordFormDraft } from "./recordFormDraft.tsx";
 
 export function KnowledgeView({
   doc,
@@ -48,12 +49,14 @@ export function KnowledgeView({
   const [refsText, setRefsText] = useState("");
   const [tagsText, setTagsText] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
+  const { conflict, markDirty, clearDraft } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
-      onDirtyChange(false);
+      clearDraft();
       return;
     }
+    if (conflict) return;
     setTitle(selected.title);
     setRefsText(selected.refs.join(" "));
     setTagsText(selected.tags.join(" "));
@@ -73,10 +76,10 @@ export function KnowledgeView({
         反例: selected.sections.get("反例")?.body ?? "",
       });
     }
-    onDirtyChange(false);
-  }, [selected?.parseKey, selected?.rawText]);
+    clearDraft();
+  }, [selected?.parseKey, selected?.rawText, conflict]);
 
-  const blocked = readOnly || Boolean(selected?.hasBlockingError);
+  const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
   const backlinkIds = selected?.id ? (doc.backlinks.get(selected.id) ?? []) : [];
 
   return (
@@ -180,11 +183,13 @@ export function KnowledgeView({
                 </div>
               </div>
 
+              {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
+
               <div className="je-form">
                 <div className="je-form-grid">
-                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>引用 ID（@ref，空白分隔）<input className="je-input" disabled={blocked} value={refsText} onChange={(e) => { setRefsText(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); onDirtyChange(true); }} /></label>
+                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); markDirty(); }} /></label>
+                  <label>引用 ID（@ref，空白分隔）<input className="je-input" disabled={blocked} value={refsText} onChange={(e) => { setRefsText(e.target.value); markDirty(); }} /></label>
+                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); markDirty(); }} /></label>
                 </div>
 
                 {Object.entries(fields).map(([label, val]) => (
@@ -196,7 +201,7 @@ export function KnowledgeView({
                       value={val}
                       onChange={(e) => {
                         setFields((prev) => ({ ...prev, [label]: e.target.value }));
-                        onDirtyChange(true);
+                        markDirty();
                       }}
                     />
                   </label>
@@ -213,7 +218,7 @@ export function KnowledgeView({
                       tags: tagsText.split(/\s+/).filter(Boolean),
                       sections: fields,
                     })) {
-                      onDirtyChange(false);
+                      clearDraft();
                     }
                   }}
                 >

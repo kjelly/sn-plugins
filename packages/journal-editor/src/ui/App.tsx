@@ -855,7 +855,6 @@ export function App() {
       {previewBlock && (
         <BlockPreviewModal
           record={previewBlock}
-          rawText={snap.text}
           onClose={() => setPreviewBlock(null)}
           onNotify={(m) => notify(m)}
         />

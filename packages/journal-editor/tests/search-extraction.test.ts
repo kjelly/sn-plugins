@@ -10,6 +10,7 @@ import {
 import { parseJournalDocument } from "../src/parser/markdownParser.ts";
 import { emptyBlockSearch, searchBlocks } from "../src/search/blockSearch.ts";
 import { isStaleSourceDraft } from "../src/ui/SourceView.tsx";
+import { isRecordDraftConflict } from "../src/ui/recordFormDraft.tsx";
 import { ISSUE_36_SAMPLE } from "./parser.test.ts";
 
 const SEARCH_SAMPLE = `# 2030 年度日誌
@@ -173,6 +174,15 @@ test("extraction command rejects invalid codes and dates", () => {
   expect(buildExtractKnowledgeCommand(doc, "d-01", { knowledgeCode: "K\n1", today: "2030-04-10" }).ok).toBe(false);
   expect(buildExtractKnowledgeCommand(doc, "d-01", { knowledgeCode: "K-1", today: "not-a-date" }).ok).toBe(false);
   expect(buildExtractKnowledgeCommand(doc, "missing", { knowledgeCode: "K-1", today: "2030-04-10" }).ok).toBe(false);
+});
+
+test("a record form draft conflicts only when its own record changed", () => {
+  const base = { parseKey: "d-01", rawText: "## A\n@type(decision) @id(d-01)\n" };
+  expect(isRecordDraftConflict(base, { parseKey: "d-01", rawText: base.rawText })).toBe(false);
+  expect(isRecordDraftConflict(base, { parseKey: "d-01", rawText: `${base.rawText}\nremote` })).toBe(true);
+  expect(isRecordDraftConflict(base, { parseKey: "d-02", rawText: `${base.rawText}\nother` })).toBe(false);
+  expect(isRecordDraftConflict(null, { parseKey: "d-01", rawText: base.rawText })).toBe(false);
+  expect(isRecordDraftConflict(base, undefined)).toBe(false);
 });
 
 test("a captured source draft becomes stale after a note switch or remote update", () => {

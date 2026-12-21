@@ -14,6 +14,7 @@ import {
   type FilterState,
 } from "./filterHelpers.tsx";
 import { SafeMarkdownPreview } from "./safeMarkdown.tsx";
+import { RecordDraftConflictBanner, useRecordFormDraft } from "./recordFormDraft.tsx";
 
 export function HistoryTimeline({ record }: { record: JournalRecord }) {
   if (record.events.length === 0) {
@@ -136,12 +137,14 @@ export function DecisionsView({
   const [reopenDate, setReopenDate] = useState("");
   const [reopenReason, setReopenReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
+  const { conflict, markDirty, clearDraft } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
-      onDirtyChange(false);
+      clearDraft();
       return;
     }
+    if (conflict) return;
     setTitle(selected.title);
     setReviewDate(selected.reviewDate ?? "");
     setTagsText(selected.tags.join(" "));
@@ -166,11 +169,10 @@ export function DecisionsView({
     setReopenDate("");
     setReopenReason("");
     setCancelReason("");
-    onDirtyChange(false);
-  }, [selected?.parseKey, selected?.rawText]);
+    clearDraft();
+  }, [selected?.parseKey, selected?.rawText, conflict]);
 
-  const markDirty = () => onDirtyChange(true);
-  const blocked = readOnly || Boolean(selected?.hasBlockingError);
+  const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
 
   return (
     <section className="je-section" aria-label="決策">
@@ -300,6 +302,8 @@ export function DecisionsView({
                 </div>
               )}
 
+              {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
+
               {previewMode ? (
                 <div className="je-preview-stack">
                   <h3>{selected.title}</h3>
@@ -390,7 +394,7 @@ export function DecisionsView({
                               }
                             : null,
                         });
-                        if (ok) onDirtyChange(false);
+                        if (ok) clearDraft();
                       }}
                     >
                       儲存欄位變更

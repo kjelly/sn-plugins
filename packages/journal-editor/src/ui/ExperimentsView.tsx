@@ -10,6 +10,7 @@ import {
   STATUS_LABELS,
   type FilterState,
 } from "./filterHelpers.tsx";
+import { RecordDraftConflictBanner, useRecordFormDraft } from "./recordFormDraft.tsx";
 
 export function ExperimentsView({
   records,
@@ -115,12 +116,14 @@ export function ExperimentsView({
   const [completeConclusion, setCompleteConclusion] = useState<ExperimentConclusion>("supported");
   const [completeText, setCompleteText] = useState("");
   const [abandonReason, setAbandonReason] = useState("");
+  const { conflict, markDirty, clearDraft } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
-      onDirtyChange(false);
+      clearDraft();
       return;
     }
+    if (conflict) return;
     setTitle(selected.title);
     setStartDate(selected.startDate ?? "");
     setEndDate(selected.endDate ?? "");
@@ -137,10 +140,10 @@ export function ExperimentsView({
     setCompleteEndDate(selected.endDate ?? getLocalToday());
     setCompleteConclusion(selected.conclusion ?? "supported");
     setCompleteText(selected.sections.get("結論")?.body ?? "");
-    onDirtyChange(false);
-  }, [selected?.parseKey, selected?.rawText]);
+    clearDraft();
+  }, [selected?.parseKey, selected?.rawText, conflict]);
 
-  const blocked = readOnly || Boolean(selected?.hasBlockingError);
+  const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
   const sortedObservations = selected
     ? selected.observations.slice().sort((a, b) => a.observedAt.localeCompare(b.observedAt) || a.id.localeCompare(b.id))
     : [];
@@ -257,21 +260,23 @@ export function ExperimentsView({
                 </div>
               )}
 
+              {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
+
               <div className="je-form">
                 <div className="je-form-grid">
-                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>開始日<input type="date" className="je-input" disabled={blocked} value={startDate} onChange={(e) => { setStartDate(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>結束日<input type="date" className="je-input" disabled={blocked} value={endDate} onChange={(e) => { setEndDate(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>回顧日<input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); onDirtyChange(true); }} /></label>
-                  <label className="je-span-all">標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); onDirtyChange(true); }} /></label>
+                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); markDirty(); }} /></label>
+                  <label>開始日<input type="date" className="je-input" disabled={blocked} value={startDate} onChange={(e) => { setStartDate(e.target.value); markDirty(); }} /></label>
+                  <label>結束日<input type="date" className="je-input" disabled={blocked} value={endDate} onChange={(e) => { setEndDate(e.target.value); markDirty(); }} /></label>
+                  <label>回顧日<input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); markDirty(); }} /></label>
+                  <label className="je-span-all">標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); markDirty(); }} /></label>
                 </div>
-                <label>假設（開始必填）<textarea className="je-textarea" disabled={blocked} value={hypothesis} onChange={(e) => { setHypothesis(e.target.value); onDirtyChange(true); }} /></label>
-                <label>控制變因<textarea className="je-textarea" disabled={blocked} value={controlled} onChange={(e) => { setControlled(e.target.value); onDirtyChange(true); }} /></label>
-                <label>自變因<textarea className="je-textarea" disabled={blocked} value={independent} onChange={(e) => { setIndependent(e.target.value); onDirtyChange(true); }} /></label>
-                <label>基準（例：- @metric(duration) @value(20) @unit(min)）<textarea className="je-textarea" disabled={blocked} value={baseline} onChange={(e) => { setBaseline(e.target.value); onDirtyChange(true); }} /></label>
-                <label>指標定義（例：- @metric(duration) @unit(min) @direction(down)）<textarea className="je-textarea" disabled={blocked} value={metricsText} onChange={(e) => { setMetricsText(e.target.value); onDirtyChange(true); }} /></label>
-                <label>成功條件（開始必填）<textarea className="je-textarea" disabled={blocked} value={successCriteria} onChange={(e) => { setSuccessCriteria(e.target.value); onDirtyChange(true); }} /></label>
-                <label>下一步<textarea className="je-textarea" disabled={blocked} value={nextStep} onChange={(e) => { setNextStep(e.target.value); onDirtyChange(true); }} /></label>
+                <label>假設（開始必填）<textarea className="je-textarea" disabled={blocked} value={hypothesis} onChange={(e) => { setHypothesis(e.target.value); markDirty(); }} /></label>
+                <label>控制變因<textarea className="je-textarea" disabled={blocked} value={controlled} onChange={(e) => { setControlled(e.target.value); markDirty(); }} /></label>
+                <label>自變因<textarea className="je-textarea" disabled={blocked} value={independent} onChange={(e) => { setIndependent(e.target.value); markDirty(); }} /></label>
+                <label>基準（例：- @metric(duration) @value(20) @unit(min)）<textarea className="je-textarea" disabled={blocked} value={baseline} onChange={(e) => { setBaseline(e.target.value); markDirty(); }} /></label>
+                <label>指標定義（例：- @metric(duration) @unit(min) @direction(down)）<textarea className="je-textarea" disabled={blocked} value={metricsText} onChange={(e) => { setMetricsText(e.target.value); markDirty(); }} /></label>
+                <label>成功條件（開始必填）<textarea className="je-textarea" disabled={blocked} value={successCriteria} onChange={(e) => { setSuccessCriteria(e.target.value); markDirty(); }} /></label>
+                <label>下一步<textarea className="je-textarea" disabled={blocked} value={nextStep} onChange={(e) => { setNextStep(e.target.value); markDirty(); }} /></label>
 
                 <div className="je-actions">
                   <button
@@ -296,7 +301,7 @@ export function ExperimentsView({
                           下一步: nextStep,
                         },
                       });
-                      if (ok) onDirtyChange(false);
+                      if (ok) clearDraft();
                     }}
                   >
                     儲存設計欄位

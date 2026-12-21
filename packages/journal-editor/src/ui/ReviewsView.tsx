@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import type { JournalRecord } from "../model/types.ts";
 import { HistoryTimeline } from "./DecisionsView.tsx";
 import { FilterBar, hasActiveFilters, matchesFilters, STATUS_LABELS, type FilterState } from "./filterHelpers.tsx";
+import { RecordDraftConflictBanner, useRecordFormDraft } from "./recordFormDraft.tsx";
 
 export function ReviewsView({
   records,
@@ -66,12 +67,14 @@ export function ReviewsView({
   const [body, setBody] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [reopenDate, setReopenDate] = useState("");
+  const { conflict, markDirty, clearDraft } = useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
-      onDirtyChange(false);
+      clearDraft();
       return;
     }
+    if (conflict) return;
     setTitle(selected.title);
     setReviewDate(selected.reviewDate ?? "");
     setInterval(selected.interval ?? "");
@@ -79,10 +82,10 @@ export function ReviewsView({
     setBody(selected.freeBody);
     setActionNote("");
     setReopenDate("");
-    onDirtyChange(false);
-  }, [selected?.parseKey, selected?.rawText]);
+    clearDraft();
+  }, [selected?.parseKey, selected?.rawText, conflict]);
 
-  const blocked = readOnly || Boolean(selected?.hasBlockingError);
+  const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
 
   return (
     <section className="je-section" aria-label="一般回顧">
@@ -184,14 +187,15 @@ export function ReviewsView({
                   )}
                 </div>
               </div>
+              {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
               <div className="je-form">
                 <div className="je-form-grid">
-                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>回顧日<input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>週期（如 1m）<input className="je-input" disabled={blocked} value={interval} onChange={(e) => { setInterval(e.target.value); onDirtyChange(true); }} /></label>
-                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); onDirtyChange(true); }} /></label>
+                  <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); markDirty(); }} /></label>
+                  <label>回顧日<input type="date" className="je-input" disabled={blocked} value={reviewDate} onChange={(e) => { setReviewDate(e.target.value); markDirty(); }} /></label>
+                  <label>週期（如 1m）<input className="je-input" disabled={blocked} value={interval} onChange={(e) => { setInterval(e.target.value); markDirty(); }} /></label>
+                  <label>標籤<input className="je-input" disabled={blocked} value={tagsText} onChange={(e) => { setTagsText(e.target.value); markDirty(); }} /></label>
                 </div>
-                <label>內容<textarea className="je-textarea" disabled={blocked} value={body} onChange={(e) => { setBody(e.target.value); onDirtyChange(true); }} /></label>
+                <label>內容<textarea className="je-textarea" disabled={blocked} value={body} onChange={(e) => { setBody(e.target.value); markDirty(); }} /></label>
                 <div className="je-actions">
                   <button
                     type="button"
@@ -199,7 +203,7 @@ export function ReviewsView({
                     disabled={blocked}
                     onClick={() => {
                       if (onSaveEdit(selected.id, { title, reviewDate, interval, tags: tagsText.split(/\s+/).filter(Boolean), freeBody: body })) {
-                        onDirtyChange(false);
+                        clearDraft();
                       }
                     }}
                   >

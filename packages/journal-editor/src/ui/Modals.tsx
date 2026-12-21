@@ -222,17 +222,15 @@ export function CarryOverModal({
 
 export function BlockPreviewModal({
   record,
-  rawText,
   onClose,
   onNotify,
 }: {
   record: JournalRecord;
-  rawText: string;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const block = rawText.slice(record.range.startOffset, record.range.endOffset);
+  const block = record.rawText;
   const copyBlock = async () => {
     try {
       await navigator.clipboard.writeText(block);
@@ -287,10 +285,8 @@ export function ExtractKnowledgeModal({
   onNotify: (msg: string, kind?: "info" | "error") => void;
   onRecord: (input: { knowledgeCode: string; extractionTitle?: string }) => boolean;
 }) {
-  const mainSection =
-    record.type === "decision" ? record.sections.get("選擇")?.body : record.sections.get("假設")?.body;
   const [title, setTitle] = useState(record.title);
-  const [coreClaim, setCoreClaim] = useState((mainSection ?? record.freeBody ?? "").trim());
+  const [coreClaim, setCoreClaim] = useState("");
   const [conditions, setConditions] = useState("");
   const [evidence, setEvidence] = useState("");
   const [nextStep, setNextStep] = useState("");
