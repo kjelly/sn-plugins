@@ -68,6 +68,26 @@ test.describe("Modes and Projections", () => {
     expect(await editor.getSourceText()).toBe(`[${url.replace("&", "\\&")}](${url.replace("&", "\\&")})\n`);
   });
 
+  test("Source pastes a URL literally over an in-paragraph selection", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    const url = "https://example.test/in-paragraph";
+    await host.goto("Original\n", "note-pasted-url-selection", false);
+    await editor.switchMode("Source");
+    await editor.sourceEditor.click();
+    await page.keyboard.press("ControlOrMeta+Home");
+    await page.keyboard.press("Shift+ArrowRight");
+    await editor.sourceEditor.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: clipboardData });
+      element.dispatchEvent(paste);
+    }, url);
+    // The selected "O" is replaced by the URL, not wrapped as [O](url).
+    await expect.poll(() => editor.getSourceText()).toBe(`${url}riginal\n`);
+  });
+
   test("Source identifies manual fixes and refreshes the location after an edit", async ({ page }) => {
     const host = new MockHost(page);
     const editor = new EditorPage(page);

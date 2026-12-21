@@ -83,7 +83,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(fu
         lineNumbers(),
         highlightActiveLine(),
         Prec.highest(keymap.of([{ key: "Enter", run: continueMarkdownList }])),
-        // Keep pasted URLs literal until Writing normalization is confirmed.
+        // Keep pasted URLs literal; Writing normalization converts bare URLs explicitly.
         markdown({ base: markdownLanguage, pasteURLAsLink: false }),
         historyCompartment.current.of(history()),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
