@@ -133,6 +133,87 @@ test("decision lifecycle: submit -> review -> reopen preserves first prediction;
   expect(rec.events.some((e) => e.id === "ev-reopen-1")).toBe(true);
 });
 
+test("prediction saves preserve unknown metadata tokens and keep unchanged prediction bytes", () => {
+  const initial = `# 2030 年度日誌
+
+@journal(1) @year(2030)
+
+## 有來源的預測
+
+@type(decision) @id(d-src) @status(draft) @review(2030-05-01)
+
+### 理由
+省時
+
+### 二元預測
+@confidence(70) @deadline(2030-12-31) @source(survey)
+
+一個月內節省是否達 20%？
+判定標準：比對時間表。
+
+## 無信心值的預測
+
+@type(decision) @id(d-noconf) @status(draft) @review(2030-05-02)
+
+### 理由
+相容
+
+### 二元預測
+@deadline(2030-12-31) @source(訪談)
+
+下週是否仍使用既有範本？
+判定標準：檢查筆記數。
+
+## 沒有預測
+
+@type(decision) @id(d-plain) @status(draft) @review(2030-05-03)
+
+### 理由
+維持現狀
+`;
+  const store = new JournalDocumentStore();
+  store.initialize("n-src", initial, false);
+  const original = (id: string) => store.getParsed().recordsById.get(id)!.rawText;
+  const applyUpdate = (recordId: string, patch: Parameters<typeof buildUpdateRecordCommand>[2]) => {
+    const result = buildUpdateRecordCommand(store.getParsed(), recordId, patch);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    const applied = store.applyCommand({ noteUuid: "n-src", revision: store.getSnapshot().revision }, result.edit);
+    expect(applied.ok).toBe(true);
+  };
+  const payload = (id: string) => {
+    const pred = store.getParsed().recordsById.get(id)!.prediction!;
+    return {
+      confidence: pred.confidence,
+      deadline: pred.deadline,
+      proposition: pred.proposition,
+      criteria: pred.criteria,
+      bodyText: `${pred.proposition}\n${pred.criteria}`,
+    };
+  };
+
+  const srcBlock = original("d-src");
+  applyUpdate("d-src", { sections: { 理由: "更新後理由" }, prediction: payload("d-src") });
+  const afterReason = original("d-src");
+  expect(afterReason).toBe(srcBlock.replace("省時", "更新後理由"));
+
+  applyUpdate("d-src", { sections: { 理由: "更新後理由" }, prediction: { ...payload("d-src"), confidence: 85 } });
+  expect(original("d-src")).toBe(
+    afterReason.replace("@confidence(70)", "@confidence(85)"),
+  );
+
+  const noConfBlock = original("d-noconf");
+  const noConfBefore = store.getParsed().recordsById.get("d-noconf")!.prediction!;
+  expect(noConfBefore.confidence).toBeUndefined();
+  applyUpdate("d-noconf", { sections: { 理由: "更新後相容" }, prediction: payload("d-noconf") });
+  expect(original("d-noconf")).toBe(noConfBlock.replace("相容", "更新後相容"));
+
+  const plainBlock = original("d-plain");
+  applyUpdate("d-plain", { sections: { 理由: "維持現狀，不新增預測。" }, prediction: null });
+  expect(store.getParsed().recordsById.get("d-plain")!.sections.has("二元預測")).toBe(false);
+  expect(original("d-plain")).toBe(plainBlock.replace("維持現狀", "維持現狀，不新增預測。"));
+});
+
 test("experiment lifecycle: start -> obs -> correct -> pause -> resume -> stage-review -> complete", () => {
   const initial = `# 2030 年度日誌
 

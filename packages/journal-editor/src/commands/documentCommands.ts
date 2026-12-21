@@ -344,15 +344,88 @@ function updateFreeBody(recordRaw: string, newFreeBody: string, le: LineEnding):
   return lines.join(le) + tail;
 }
 
-function formatBinaryPredictionBody(pred: BinaryPrediction, le: LineEnding): string {
+function formatBinaryPredictionMeta(pred: BinaryPrediction): string {
   const metaParts: string[] = [];
   if (pred.confidence !== undefined) metaParts.push(`@confidence(${pred.confidence})`);
   if (pred.deadline) metaParts.push(`@deadline(${pred.deadline})`);
+  return metaParts.join(" ");
+}
+
+function formatBinaryPredictionBody(pred: BinaryPrediction, le: LineEnding): string {
+  const meta = formatBinaryPredictionMeta(pred);
   const lines: string[] = [];
-  if (metaParts.length > 0) lines.push(metaParts.join(" "), "");
+  if (meta) lines.push(meta, "");
   if (pred.proposition.trim()) lines.push(pred.proposition.trim());
   if (pred.criteria.trim()) lines.push(`判定標準：${pred.criteria.trim()}`);
   return lines.join(le);
+}
+
+/**
+ * Rewrites only the prediction tokens the form owns. Unknown tokens such as
+ * @source(...) stay byte-identical.
+ */
+function patchBinaryPredictionMetadataLine(line: string, pred: BinaryPrediction): string {
+  const replaceToken = (key: "confidence" | "deadline", value: string | undefined) => {
+    const token = new RegExp(`@${key}\\([^)]*\\)`);
+    if (value === undefined) {
+      line = line.replace(new RegExp(`\\s*@${key}\\([^)]*\\)`), "");
+      return;
+    }
+    if (token.test(line)) {
+      line = line.replace(token, `@${key}(${value})`);
+      return;
+    }
+    const trimmed = line.trimEnd();
+    line = `${trimmed}${trimmed ? " " : ""}@${key}(${value})`;
+  };
+  replaceToken("confidence", pred.confidence !== undefined ? String(pred.confidence) : undefined);
+  replaceToken("deadline", pred.deadline);
+  return line.trim();
+}
+
+/**
+ * Applies the prediction form to an existing section without rebuilding it:
+ * unchanged managed values leave the whole section untouched, and a managed
+ * token edit keeps unknown metadata tokens plus untouched prose bytes.
+ */
+function patchBinaryPredictionBody(
+  existingBody: string,
+  pred: BinaryPrediction,
+  parsed: BinaryPrediction | undefined,
+): string {
+  const lines = existingBody.split("\n");
+  let metaIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].trim() !== "") {
+      metaIdx = i;
+      break;
+    }
+  }
+  const hasMeta = metaIdx !== -1 && lines[metaIdx].trimStart().startsWith("@");
+  const proseUnchanged = Boolean(
+    parsed &&
+      parsed.proposition === pred.proposition &&
+      parsed.criteria === pred.criteria,
+  );
+  const metaLine = hasMeta
+    ? patchBinaryPredictionMetadataLine(lines[metaIdx], pred)
+    : formatBinaryPredictionMeta(pred);
+  const prose = proseUnchanged
+    ? lines.slice(hasMeta ? metaIdx + 1 : Math.max(metaIdx, 0))
+    : [
+        ...(pred.proposition.trim() ? [pred.proposition.trim()] : []),
+        ...(pred.criteria.trim() ? [`判定標準：${pred.criteria.trim()}`] : []),
+      ];
+  const nextLines = proseUnchanged
+    ? metaLine
+      ? hasMeta
+        ? [metaLine, ...prose]
+        : [metaLine, "", ...prose]
+      : prose
+    : metaLine
+      ? [metaLine, ...(prose.length ? ["", ...prose] : [])]
+      : prose;
+  return nextLines.join("\n").trim();
 }
 
 function replaceRecordSlice(record: JournalRecord, updatedRaw: string, description: string, eventId?: string): CommandResult {
@@ -530,16 +603,33 @@ export function buildUpdateRecordCommand(doc: ParsedDocument, recordId: string, 
   }
   if (patch.sections) {
     for (const [name, body] of Object.entries(patch.sections)) {
-      if (body.trim() !== "" || record.sections.has(name)) {
-        updated = upsertH3Section(updated, name, body.trim(), le);
+      const desired = body.trim();
+      // Unchanged sections stay byte-identical instead of being reformatted.
+      if ((record.sections.get(name)?.body ?? "") === desired) continue;
+      if (desired !== "" || record.sections.has(name)) {
+        updated = upsertH3Section(updated, name, desired, le);
       }
     }
   }
   if (patch.prediction !== undefined) {
     if (patch.prediction === null) {
-      updated = upsertH3Section(updated, "二元預測", "", le);
+      if (record.sections.has("二元預測")) {
+        updated = upsertH3Section(updated, "二元預測", "", le);
+      }
     } else {
-      updated = upsertH3Section(updated, "二元預測", formatBinaryPredictionBody(patch.prediction, le), le);
+      const parsed = record.prediction;
+      const unchanged = Boolean(
+        parsed &&
+          parsed.confidence === patch.prediction.confidence &&
+          parsed.deadline === patch.prediction.deadline &&
+          parsed.proposition === patch.prediction.proposition &&
+          parsed.criteria === patch.prediction.criteria,
+      );
+      if (!unchanged) {
+        const existingBody = record.sections.get("二元預測")?.body ?? "";
+        const nextBody = patchBinaryPredictionBody(existingBody, patch.prediction, parsed);
+        if (nextBody !== existingBody) updated = upsertH3Section(updated, "二元預測", nextBody, le);
+      }
     }
   }
 

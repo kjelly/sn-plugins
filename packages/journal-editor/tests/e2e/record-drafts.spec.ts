@@ -66,6 +66,9 @@ test.describe("record drafts across save and state actions", () => {
 
     await editor.getByRole("button", { name: "儲存欄位變更", exact: true }).click();
     await expectSaved(page, "修正後的理由：批次處理更省時。");
+    expect(await page.evaluate(() => window.__SN_MOCK_HOST__.getLastSavedText())).toContain(
+      "@confidence(70) @deadline(2030-04-10) @source(survey)",
+    );
 
     await expect(editor.getByLabel("證據")).toHaveValue("工作紀錄 12 筆");
     await expect(completeButton).toBeEnabled();
@@ -75,6 +78,20 @@ test.describe("record drafts across save and state actions", () => {
     await expectSaved(page, "工作紀錄 12 筆");
     expect(await page.evaluate(() => window.__SN_MOCK_HOST__.getLastSavedText())).toContain("@status(reviewed)");
     await expect(completeButton).toHaveCount(0);
+  });
+
+  test("saving main fields leaves a prediction without @confidence byte-identical", async ({ page }) => {
+    const editor = await boot(page);
+    await openTab(editor, "決策");
+    await selectRecord(editor, "是否改用共筆範本？");
+
+    await editor.getByLabel("理由（提交必填）").fill("更新後的理由：仍用既有範本。");
+    await editor.getByRole("button", { name: "儲存欄位變更", exact: true }).click();
+    await expectSaved(page, "更新後的理由：仍用既有範本。");
+
+    const saved = await page.evaluate(() => window.__SN_MOCK_HOST__.getLastSavedText());
+    expect(saved).toContain("@deadline(2030-04-15) @source(訪談)");
+    expect(saved).not.toContain("@source(訪談) @confidence");
   });
 
   test("draft decision submit requires saved main edits and keeps an unsaved cancel reason", async ({ page }) => {

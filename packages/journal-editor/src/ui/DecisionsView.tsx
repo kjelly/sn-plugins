@@ -161,7 +161,11 @@ export function DecisionsView({
     setInvalidation(selected.sections.get("失效條件")?.body ?? "");
     const pred = selected.prediction;
     setPredEnabled(Boolean(pred));
-    setPredConfidence(pred?.confidence !== undefined ? String(pred.confidence) : "70");
+    // An existing prediction without @confidence shows an empty field instead
+    // of the creation default, so saving other fields cannot invent the token.
+    setPredConfidence(
+      pred ? (pred.rawConfidence ?? (pred.confidence !== undefined ? String(pred.confidence) : "")) : "70",
+    );
     setPredDeadline(pred?.deadline ?? "");
     setPredProp(pred?.proposition ?? "");
     setPredCriteria(pred?.criteria ?? "");
