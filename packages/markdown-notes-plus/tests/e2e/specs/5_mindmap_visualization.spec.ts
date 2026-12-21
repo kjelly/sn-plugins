@@ -3,6 +3,20 @@ import { MockHost } from "../pages/MockHost.ts";
 import { EditorPage } from "../pages/EditorPage.ts";
 
 test.describe("Mind Map Visualization", () => {
+  test("renders the first and last sections of a long note", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    const sections = Array.from({ length: 100 }, (_, index) =>
+      `## Milestone ${index + 1}\n\n- [ ] Review deliverables for milestone ${index + 1}`
+    );
+    await host.goto(`# Roadmap\n\n${sections.join("\n\n")}\n`, "note-mindmap-long", false);
+
+    await editor.switchMode("Mindmap");
+    await expect(editor.mindmapSvg).toBeVisible();
+    await expect(editor.mindmapSvg.getByText("Milestone 1", { exact: true })).toBeAttached();
+    await expect(editor.mindmapSvg.getByText("Milestone 100", { exact: true })).toBeAttached();
+  });
+
   test("Renders Mind Map SVG with document structure and handles task filtering", async ({ page }) => {
     const host = new MockHost(page);
     const editor = new EditorPage(page);
