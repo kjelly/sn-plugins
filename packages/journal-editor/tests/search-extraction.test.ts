@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { applyMinimalEdit, buildExtractKnowledgeCommand } from "../src/commands/documentCommands.ts";
+import { applyMinimalEdit, buildExtractKnowledgeCommand, buildUpdateRecordCommand } from "../src/commands/documentCommands.ts";
 import { JournalDocumentStore } from "../src/document/JournalDocumentStore.ts";
 import {
   buildExtractionMarkdown,
@@ -211,6 +211,39 @@ test("a partial save keeps unsaved review fields dirty and out of conflict", () 
   const consumed = commitRecordDraftSave(draft, savedRecord.parseKey, savedText, "reviewEvidence");
   expect(consumed.dirtyFields.size).toBe(0);
   expect(consumed.baseline).toBeNull();
+});
+
+test("saving a record re-baselines the draft to the saved block", () => {
+  const store = new JournalDocumentStore();
+  store.initialize("note-1", ISSUE_36_SAMPLE, false);
+  const selected = store.getSnapshot().parsed.records.find((record) => record.id === "d-01");
+  expect(selected).toBeDefined();
+  if (!selected) return;
+
+  let draft = markRecordDraftField(EMPTY_RECORD_DRAFT, selected, "reviewEvidence");
+  draft = markRecordDraftField(draft, selected, "form");
+
+  const command = buildUpdateRecordCommand(store.getSnapshot().parsed, selected.id, {
+    sections: { 理由: "修正後的理由" },
+  });
+  expect(command.ok).toBe(true);
+  if (!command.ok) return;
+  expect(
+    store.applyCommand(
+      { noteUuid: "note-1", revision: store.getSnapshot().revision },
+      command.edit,
+    ).ok,
+  ).toBe(true);
+
+  const saved = store.getSnapshot().parsed.records.find((record) => record.id === selected.id);
+  expect(saved).toBeDefined();
+  if (!saved) return;
+  expect(saved.rawText).not.toBe(selected.rawText);
+
+  draft = commitRecordDraftSave(draft, saved.parseKey, saved.rawText);
+  expect(isRecordDraftConflict(draft, saved)).toBe(false);
+  expect(shouldResetRecordDraft(draft, saved)).toBe(false);
+  expect(draft.dirtyFields.has("reviewEvidence")).toBe(true);
 });
 
 test("a captured source draft becomes stale after a note switch or remote update", () => {
