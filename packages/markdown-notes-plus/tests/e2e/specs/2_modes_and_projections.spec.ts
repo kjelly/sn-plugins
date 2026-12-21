@@ -100,6 +100,56 @@ test.describe("Modes and Projections", () => {
     await expect(editor.sourceSearchPanel).toBeVisible();
   });
 
+  test("Source replaces matches and preserves multiline edits through undo and redo", async ({ page }) => {
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    await host.goto("one cat\n\ntwo cat\n", "source-history", false);
+    await editor.switchMode("Source");
+    await editor.sourceSearchButton.click();
+    await editor.sourceSearchPanel.locator('input[name="search"]').fill("cat");
+    await editor.sourceSearchPanel.locator('input[name="replace"]').fill("dog");
+    await editor.sourceSearchPanel.locator('button[name="replaceAll"]').click();
+    const replaced = "one dog\n\ntwo dog\n";
+    await expect.poll(() => editor.getSourceText()).toBe(replaced);
+    await editor.sourceSearchPanel.locator('button[name="close"]').click();
+
+    await editor.sourceEditor.focus();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.type("new ");
+    const edited = "new two dog\n";
+    await expect.poll(() => editor.getSourceText()).toBe(edited);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => editor.getSourceText()).toBe(replaced);
+    await page.keyboard.press("Control+y");
+    await expect.poll(() => editor.getSourceText()).toBe(edited);
+    await editor.switchMode("Writing");
+    await expect(editor.writingEditor).toHaveText(edited.trim());
+    await editor.switchMode("Source");
+    await expect.poll(() => editor.getSourceText()).toBe(edited);
+  });
+
+  test("Source commits Chinese composition once", async ({ page, context, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP IME input requires Chromium.");
+    const host = new MockHost(page);
+    const editor = new EditorPage(page);
+    await host.goto("輸入：\n", "source-ime", false);
+    await editor.switchMode("Source");
+    await editor.sourceEditor.focus();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("End");
+    const cdp = await context.newCDPSession(page);
+    for (const text of ["zhong", "中文"]) {
+      await cdp.send("Input.imeSetComposition", {
+        text, selectionStart: text.length, selectionEnd: text.length,
+      });
+    }
+    await cdp.send("Input.insertText", { text: "中文" });
+    await expect.poll(() => editor.getSourceText()).toBe("輸入：中文\n");
+    await expect.poll(() => host.getLatestSavedText()).toBe("輸入：中文\n");
+  });
+
   for (const initiallyLocked of [true, false]) {
     test(`Locked Source keeps Select All inside the note (${initiallyLocked ? "initial lock" : "live lock"})`, async ({ page }) => {
       const host = new MockHost(page);
