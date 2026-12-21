@@ -157,8 +157,31 @@ mise run test:verify
 Individual checks are available through `mise tasks ls`, for example
 `mise run test:unit`, `mise run test:integration`, and
 `mise run test:e2e:release`. `mise.lock` and `package-lock.json`
-pin the corresponding runtime and package dependency graphs. Bun runs the
-TypeScript tests and performance scripts; ESLint checks the source and tests.
+pin the corresponding runtime and package dependency graphs. Local tasks and
+both GitHub Actions workflows use the same Mise pins.
+
+| Step | Runtime |
+| --- | --- |
+| Dependency install and package scripts | Node 24 LTS runs npm. `npm ci` installs the locked dependencies and `prepare` configures Git hooks. |
+| Unit tests, integration tests, artifact tests and benchmarks | Bun runs the TypeScript suites, both esbuild boundary runners and performance scripts. |
+| Build and static checks | Python packages the plugin and calls `npm run build`. Node runs Vite, TypeScript and ESLint. Verification checks generated JS with `node --check`. |
+| Browser and Android automation | Node runs Playwright, Appium and WebdriverIO. Chromium and Firefox execute the release bundle. |
+| CI | `ci:verify` checks types, tests, bundles and packaging. `ci:pages` runs packaging tests and the release browser suite before building Pages. |
+
+The [Node release schedule](https://nodejs.org/en/about/previous-releases)
+and nanoid 6's engine range both rule out Node 20. Older Standard Notes
+packages still warn about unsupported engines on Node 24. Keep these warnings
+visible while those dependencies remain pinned.
+
+Bun 1.4.3 ran the Source history and Milkdown assertions and built the editor
+through Vite's JS entry point. Running an npm script alone
+doesn't establish which runtime a CLI's shebang selects. Keep the production
+build and automation on Node until the full browser and device workflows have
+been validated under Bun.
+
+Keep `package-lock.json` as the sole package lock. A switch to `bun install`
+would require separate clean-install checks for both Standard Notes Git
+revisions, dependency lifecycle scripts, hook setup and audit coverage.
 
 ```bash
 mise exec -- python3 scripts/build.py \
@@ -170,7 +193,8 @@ The repository builder discovers sibling packages, runs each optional
 package-local `build.py`, validates that `sn.main` and every declared runtime
 file remain inside that package (rejecting absolute, traversal, and symlink
 escape paths), then writes safe POSIX ZIP entries. For the Markdown Notes+
-package, the package-local build uses `npm run build` and requires Node 18+.
+package, the package-local build uses `npm run build` with the
+Mise-pinned Node runtime.
 
 Serve the generated Pages tree:
 
