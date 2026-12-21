@@ -183,6 +183,7 @@ npm --prefix packages/journal-editor run test:unit
 npm --prefix packages/markdown-notes-plus run test:integration
 npm --prefix packages/journal-editor run test:integration
 npm --prefix packages/markdown-notes-plus run test:e2e:release
+npm --prefix packages/journal-editor run test:e2e:record-drafts
 npm --prefix packages/markdown-notes-plus run build
 npm --prefix packages/journal-editor run build
 test -s packages/markdown-notes-plus/dist/index.html

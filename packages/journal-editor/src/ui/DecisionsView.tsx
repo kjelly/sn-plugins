@@ -14,7 +14,11 @@ import {
   type FilterState,
 } from "./filterHelpers.tsx";
 import { SafeMarkdownPreview } from "./safeMarkdown.tsx";
-import { RecordDraftConflictBanner, useRecordFormDraft } from "./recordFormDraft.tsx";
+import {
+  RecordDraftConflictBanner,
+  RecordDraftPendingMainBanner,
+  useRecordFormDraft,
+} from "./recordFormDraft.tsx";
 
 export function HistoryTimeline({ record }: { record: JournalRecord }) {
   if (record.events.length === 0) {
@@ -82,7 +86,7 @@ export function DecisionsView({
     sections: Record<string, string>;
     prediction: { confidence?: number; deadline?: string; proposition: string; criteria: string; bodyText: string } | null;
   }) => string | null;
-  onSubmit: (recordId: string) => boolean;
+  onSubmit: (recordId: string) => string | null;
   onCompleteReview: (recordId: string, input: {
     actualResult: string;
     outcome: DecisionOutcome;
@@ -90,11 +94,11 @@ export function DecisionsView({
     evidence: string;
     lessons: string;
     nextStep: string;
-  }) => boolean;
-  onReopen: (recordId: string, newReviewDate: string, reason: string) => boolean;
-  onCancel: (recordId: string, reason: string) => boolean;
-  onArchive: (recordId: string) => void;
-  onRestore: (recordId: string) => void;
+  }) => string | null;
+  onReopen: (recordId: string, newReviewDate: string, reason: string) => string | null;
+  onCancel: (recordId: string, reason: string) => string | null;
+  onArchive: (recordId: string) => string | null;
+  onRestore: (recordId: string) => string | null;
   onJumpToSource: (line: number) => void;
   onPreviewBlock: (record: JournalRecord) => void;
   onExtractKnowledge: (record: JournalRecord) => void;
@@ -137,7 +141,8 @@ export function DecisionsView({
   const [reopenDate, setReopenDate] = useState("");
   const [reopenReason, setReopenReason] = useState("");
   const [cancelReason, setCancelReason] = useState("");
-  const { conflict, shouldReset, clearDraft, commitSaved, formProps } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, shouldReset, clearDraft, commitSaved, commitAction, mainDirty, formProps } =
+    useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
@@ -173,6 +178,8 @@ export function DecisionsView({
   }, [selected?.parseKey, selected?.rawText, conflict, shouldReset]);
 
   const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
+  // State actions rewrite the saved block, so unsaved main edits must win first.
+  const actionsBlocked = blocked || mainDirty;
 
   return (
     <section className="je-section" aria-label="決策">
@@ -289,9 +296,9 @@ export function DecisionsView({
                     原文 L{selected.headingLine}
                   </button>
                   {selected.archivedDate ? (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onRestore(selected.id)}>還原</button>
+                    <button type="button" className="je-btn" disabled={actionsBlocked} onClick={() => { const newText = onRestore(selected.id); if (newText !== null) commitAction(newText, []); }}>還原</button>
                   ) : (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onArchive(selected.id)}>封存</button>
+                    <button type="button" className="je-btn" disabled={actionsBlocked} onClick={() => { const newText = onArchive(selected.id); if (newText !== null) commitAction(newText, []); }}>封存</button>
                   )}
                 </div>
               </div>
@@ -303,6 +310,7 @@ export function DecisionsView({
               )}
 
               {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
+              {!blocked && mainDirty && <RecordDraftPendingMainBanner />}
 
               {previewMode ? (
                 <div className="je-preview-stack">
@@ -400,7 +408,15 @@ export function DecisionsView({
                       儲存欄位變更
                     </button>
                     {selected.status === "draft" && (
-                      <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onSubmit(selected.id)) clearDraft(); }}>
+                      <button
+                        type="button"
+                        className="je-btn"
+                        disabled={actionsBlocked}
+                        onClick={() => {
+                          const newText = onSubmit(selected.id);
+                          if (newText !== null) commitAction(newText, []);
+                        }}
+                      >
                         提交決策（凍結快照）
                       </button>
                     )}
@@ -435,15 +451,27 @@ export function DecisionsView({
                       <button
                         type="button"
                         className="je-btn je-btn-primary"
-                        disabled={blocked}
-                        onClick={() => { if (onCompleteReview(selected.id, {
-                          actualResult: reviewActual,
-                          outcome: reviewOutcome,
-                          predictionResult: predEnabled || selected.prediction ? reviewPredResult : undefined,
-                          evidence: reviewEvidence,
-                          lessons: reviewLessons,
-                          nextStep: reviewNextStep,
-                        })) clearDraft(); }}
+                        disabled={actionsBlocked}
+                        onClick={() => {
+                          const newText = onCompleteReview(selected.id, {
+                            actualResult: reviewActual,
+                            outcome: reviewOutcome,
+                            predictionResult: predEnabled || selected.prediction ? reviewPredResult : undefined,
+                            evidence: reviewEvidence,
+                            lessons: reviewLessons,
+                            nextStep: reviewNextStep,
+                          });
+                          if (newText !== null) {
+                            commitAction(newText, [
+                              "reviewActual",
+                              "reviewOutcome",
+                              "reviewPredResult",
+                              "reviewEvidence",
+                              "reviewLessons",
+                              "reviewNextStep",
+                            ]);
+                          }
+                        }}
                       >
                         完成回顧
                       </button>
@@ -463,7 +491,15 @@ export function DecisionsView({
                           <input name="reopenReason" className="je-input" disabled={blocked} value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
                         </label>
                       </div>
-                      <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onReopen(selected.id, reopenDate, reopenReason)) clearDraft(); }}>
+                      <button
+                        type="button"
+                        className="je-btn"
+                        disabled={actionsBlocked}
+                        onClick={() => {
+                          const newText = onReopen(selected.id, reopenDate, reopenReason);
+                          if (newText !== null) commitAction(newText, ["reopenDate", "reopenReason"]);
+                        }}
+                      >
                         重開至待驗證
                       </button>
                     </div>
@@ -474,7 +510,15 @@ export function DecisionsView({
                       <h4 className="je-subtitle">取消決策</h4>
                       <div className="je-inline-form">
                         <input name="cancelReason" className="je-input" placeholder="取消理由（選填）" disabled={blocked} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
-                        <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => { if (onCancel(selected.id, cancelReason)) clearDraft(); }}>
+                        <button
+                          type="button"
+                          className="je-btn je-btn-danger"
+                          disabled={actionsBlocked}
+                          onClick={() => {
+                            const newText = onCancel(selected.id, cancelReason);
+                            if (newText !== null) commitAction(newText, ["cancelReason"]);
+                          }}
+                        >
                           取消決策
                         </button>
                       </div>

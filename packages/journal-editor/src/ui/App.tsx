@@ -211,11 +211,24 @@ export function App() {
     return store.getSnapshot().parsed.records.find((record) => record.id === recordId)?.rawText ?? null;
   };
 
-  const archiveRecord = (recordId: string): boolean =>
-    commitCommand(buildArchiveRecordCommand(doc, recordId, { today }), recordId);
+  /**
+   * Applies a state action and returns the written record block. `null` means
+   * the action did not write, so the caller must keep its unsaved draft fields.
+   */
+  const commitRecordAction = (result: CommandResult, recordId: string): string | null => {
+    if (result.ok && result.noop) {
+      notify(result.edit.description || "無變更");
+      return null;
+    }
+    if (!commitCommand(result, recordId)) return null;
+    return store.getSnapshot().parsed.records.find((record) => record.id === recordId)?.rawText ?? null;
+  };
 
-  const restoreRecord = (recordId: string): boolean =>
-    commitCommand(buildRestoreRecordCommand(doc, recordId, { today }), recordId);
+  const archiveRecord = (recordId: string): string | null =>
+    commitRecordAction(buildArchiveRecordCommand(doc, recordId, { today }), recordId);
+
+  const restoreRecord = (recordId: string): string | null =>
+    commitRecordAction(buildRestoreRecordCommand(doc, recordId, { today }), recordId);
 
   const applyFullText = (
     nextText: string,
@@ -702,13 +715,13 @@ export function App() {
                   }
                 }}
                 onSaveEdit={saveRecordEdit}
-                onSubmit={(recordId) => commitCommand(buildSubmitDecisionCommand(doc, recordId), recordId)}
+                onSubmit={(recordId) => commitRecordAction(buildSubmitDecisionCommand(doc, recordId), recordId)}
                 onCompleteReview={(recordId, input: { actualResult: string; outcome: DecisionOutcome; predictionResult?: PredictionResult; evidence: string; lessons: string; nextStep: string }) =>
-                  commitCommand(buildCompleteDecisionReviewCommand(doc, recordId, input), recordId)}
+                  commitRecordAction(buildCompleteDecisionReviewCommand(doc, recordId, input), recordId)}
                 onReopen={(recordId, newReviewDate, reason) =>
-                  commitCommand(buildReopenDecisionCommand(doc, recordId, { newReviewDate, reason }), recordId)}
+                  commitRecordAction(buildReopenDecisionCommand(doc, recordId, { newReviewDate, reason }), recordId)}
                 onCancel={(recordId, reason) =>
-                  commitCommand(buildCancelDecisionCommand(doc, recordId, { reason }), recordId)}
+                  commitRecordAction(buildCancelDecisionCommand(doc, recordId, { reason }), recordId)}
                 onArchive={archiveRecord}
                 onRestore={restoreRecord}
               />
@@ -742,20 +755,20 @@ export function App() {
                   }
                 }}
                 onSaveEdit={saveRecordEdit}
-                onStart={(recordId) => commitCommand(buildStartExperimentCommand(doc, recordId), recordId)}
-                onPause={(recordId, reason) => commitCommand(buildPauseExperimentCommand(doc, recordId, { reason }), recordId)}
+                onStart={(recordId) => commitRecordAction(buildStartExperimentCommand(doc, recordId), recordId)}
+                onPause={(recordId, reason) => commitRecordAction(buildPauseExperimentCommand(doc, recordId, { reason }), recordId)}
                 onResume={(recordId, nextReviewDate, reason) =>
-                  commitCommand(buildResumeExperimentCommand(doc, recordId, { nextReviewDate: nextReviewDate || undefined, reason }), recordId)}
+                  commitRecordAction(buildResumeExperimentCommand(doc, recordId, { nextReviewDate: nextReviewDate || undefined, reason }), recordId)}
                 onStageReview={(recordId, progressNote, nextReviewDate) =>
-                  commitCommand(buildExperimentStageReviewCommand(doc, recordId, { progressNote, nextReviewDate }), recordId)}
+                  commitRecordAction(buildExperimentStageReviewCommand(doc, recordId, { progressNote, nextReviewDate }), recordId)}
                 onAddObservation={(recordId, input) =>
-                  commitCommand(buildAddObservationCommand(doc, recordId, input), recordId)}
+                  commitRecordAction(buildAddObservationCommand(doc, recordId, input), recordId)}
                 onCorrectObservation={(recordId, input) =>
-                  commitCommand(buildCorrectObservationCommand(doc, recordId, input), recordId)}
+                  commitRecordAction(buildCorrectObservationCommand(doc, recordId, input), recordId)}
                 onComplete={(recordId, input: { endDate: string; conclusion: ExperimentConclusion; conclusionText: string; nextStep: string }) =>
-                  commitCommand(buildCompleteExperimentCommand(doc, recordId, input), recordId)}
+                  commitRecordAction(buildCompleteExperimentCommand(doc, recordId, input), recordId)}
                 onAbandon={(recordId, reason) =>
-                  commitCommand(buildAbandonExperimentCommand(doc, recordId, { reason }), recordId)}
+                  commitRecordAction(buildAbandonExperimentCommand(doc, recordId, { reason }), recordId)}
                 onArchive={archiveRecord}
                 onRestore={restoreRecord}
               />
@@ -790,10 +803,10 @@ export function App() {
                   }
                 }}
                 onSaveEdit={saveRecordEdit}
-                onComplete={(recordId, note) => commitCommand(buildCompleteReviewCommand(doc, recordId, { note, today }), recordId)}
-                onSkip={(recordId, reason) => commitCommand(buildSkipReviewCommand(doc, recordId, { reason, today }), recordId)}
-                onCancel={(recordId, reason) => commitCommand(buildCancelReviewCommand(doc, recordId, { reason, today }), recordId)}
-                onReopen={(recordId, newDate) => commitCommand(buildReopenReviewCommand(doc, recordId, { newReviewDate: newDate || undefined, today }), recordId)}
+                onComplete={(recordId, note) => commitRecordAction(buildCompleteReviewCommand(doc, recordId, { note, today }), recordId)}
+                onSkip={(recordId, reason) => commitRecordAction(buildSkipReviewCommand(doc, recordId, { reason, today }), recordId)}
+                onCancel={(recordId, reason) => commitRecordAction(buildCancelReviewCommand(doc, recordId, { reason, today }), recordId)}
+                onReopen={(recordId, newDate) => commitRecordAction(buildReopenReviewCommand(doc, recordId, { newReviewDate: newDate || undefined, today }), recordId)}
                 onArchive={archiveRecord}
                 onRestore={restoreRecord}
               />

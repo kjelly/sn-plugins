@@ -10,7 +10,11 @@ import {
   STATUS_LABELS,
   type FilterState,
 } from "./filterHelpers.tsx";
-import { RecordDraftConflictBanner, useRecordFormDraft } from "./recordFormDraft.tsx";
+import {
+  RecordDraftConflictBanner,
+  RecordDraftPendingMainBanner,
+  useRecordFormDraft,
+} from "./recordFormDraft.tsx";
 
 export function ExperimentsView({
   records,
@@ -56,16 +60,16 @@ export function ExperimentsView({
     tags: string[];
     sections: Record<string, string>;
   }) => string | null;
-  onStart: (recordId: string) => boolean;
-  onPause: (recordId: string, reason: string) => boolean;
-  onResume: (recordId: string, nextReviewDate: string, reason: string) => boolean;
-  onStageReview: (recordId: string, progressNote: string, nextReviewDate: string) => boolean;
-  onAddObservation: (recordId: string, input: { observedAt: string; group: string; metric: string; value?: number; unit: string; note: string }) => boolean;
-  onCorrectObservation: (recordId: string, input: { obsId: string; newValue?: number; reason: string }) => boolean;
-  onComplete: (recordId: string, input: { endDate: string; conclusion: ExperimentConclusion; conclusionText: string; nextStep: string }) => boolean;
-  onAbandon: (recordId: string, reason: string) => boolean;
-  onArchive: (recordId: string) => void;
-  onRestore: (recordId: string) => void;
+  onStart: (recordId: string) => string | null;
+  onPause: (recordId: string, reason: string) => string | null;
+  onResume: (recordId: string, nextReviewDate: string, reason: string) => string | null;
+  onStageReview: (recordId: string, progressNote: string, nextReviewDate: string) => string | null;
+  onAddObservation: (recordId: string, input: { observedAt: string; group: string; metric: string; value?: number; unit: string; note: string }) => string | null;
+  onCorrectObservation: (recordId: string, input: { obsId: string; newValue?: number; reason: string }) => string | null;
+  onComplete: (recordId: string, input: { endDate: string; conclusion: ExperimentConclusion; conclusionText: string; nextStep: string }) => string | null;
+  onAbandon: (recordId: string, reason: string) => string | null;
+  onArchive: (recordId: string) => string | null;
+  onRestore: (recordId: string) => string | null;
   onJumpToSource: (line: number) => void;
   onPreviewBlock: (record: JournalRecord) => void;
   onExtractKnowledge: (record: JournalRecord) => void;
@@ -116,7 +120,8 @@ export function ExperimentsView({
   const [completeConclusion, setCompleteConclusion] = useState<ExperimentConclusion>("supported");
   const [completeText, setCompleteText] = useState("");
   const [abandonReason, setAbandonReason] = useState("");
-  const { conflict, shouldReset, clearDraft, commitSaved, formProps } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, shouldReset, clearDraft, commitSaved, commitAction, mainDirty, formProps } =
+    useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
@@ -144,6 +149,8 @@ export function ExperimentsView({
   }, [selected?.parseKey, selected?.rawText, conflict, shouldReset]);
 
   const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
+  // State actions rewrite the saved block, so unsaved main edits must win first.
+  const actionsBlocked = blocked || mainDirty;
   const sortedObservations = selected
     ? selected.observations.slice().sort((a, b) => a.observedAt.localeCompare(b.observedAt) || a.id.localeCompare(b.id))
     : [];
@@ -230,7 +237,7 @@ export function ExperimentsView({
           {!selected ? (
             <p className="je-empty">從左側選擇一筆實驗以檢視或編輯。</p>
           ) : (
-            <div className="je-detail">
+            <div className="je-detail" {...formProps}>
               <div className="je-panel-head">
                 <div>
                   <span className="je-badge">{STATUS_LABELS[selected.status] ?? selected.status}</span>{" "}
@@ -247,9 +254,9 @@ export function ExperimentsView({
                     原文 L{selected.headingLine}
                   </button>
                   {selected.archivedDate ? (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onRestore(selected.id)}>還原</button>
+                    <button type="button" className="je-btn" disabled={actionsBlocked} onClick={() => { const newText = onRestore(selected.id); if (newText !== null) commitAction(newText, []); }}>還原</button>
                   ) : (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onArchive(selected.id)}>封存</button>
+                    <button type="button" className="je-btn" disabled={actionsBlocked} onClick={() => { const newText = onArchive(selected.id); if (newText !== null) commitAction(newText, []); }}>封存</button>
                   )}
                 </div>
               </div>
@@ -261,8 +268,9 @@ export function ExperimentsView({
               )}
 
               {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
+              {!blocked && mainDirty && <RecordDraftPendingMainBanner />}
 
-              <div className="je-form" {...formProps}>
+              <div className="je-form">
                 <div className="je-form-grid">
                   <label>標題<input className="je-input" disabled={blocked} value={title} onChange={(e) => { setTitle(e.target.value); }} /></label>
                   <label>開始日<input type="date" className="je-input" disabled={blocked} value={startDate} onChange={(e) => { setStartDate(e.target.value); }} /></label>
@@ -307,7 +315,15 @@ export function ExperimentsView({
                     儲存設計欄位
                   </button>
                   {selected.status === "planned" && (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onStart(selected.id)) clearDraft(); }}>
+                    <button
+                      type="button"
+                      className="je-btn"
+                      disabled={actionsBlocked}
+                      onClick={() => {
+                        const newText = onStart(selected.id);
+                        if (newText !== null) commitAction(newText, []);
+                      }}
+                    >
                       開始實驗（凍結設計）
                     </button>
                   )}
@@ -365,17 +381,18 @@ export function ExperimentsView({
                 {correctingObsId && (
                   <div className="je-inline-form">
                     <span>更正 {correctingObsId}：</span>
-                    <input name="correctVal" className="je-input je-input-num" placeholder="新數值" value={correctVal} onChange={(e) => setCorrectVal(e.target.value)} />
-                    <input name="correctReason" className="je-input" placeholder="更正理由（必填）" value={correctReason} onChange={(e) => setCorrectReason(e.target.value)} />
+                    <input name="correctVal" className="je-input je-input-num" placeholder="新數值" disabled={blocked} value={correctVal} onChange={(e) => setCorrectVal(e.target.value)} />
+                    <input name="correctReason" className="je-input" placeholder="更正理由（必填）" disabled={blocked} value={correctReason} onChange={(e) => setCorrectReason(e.target.value)} />
                     <button
                       type="button"
                       className="je-btn je-btn-primary"
-                      disabled={blocked || !correctReason.trim()}
+                      disabled={actionsBlocked || !correctReason.trim()}
                       onClick={() => {
                         const parsedNum = correctVal.trim() === "" ? undefined : Number(correctVal);
-                        if (onCorrectObservation(selected.id, { obsId: correctingObsId, newValue: parsedNum, reason: correctReason })) {
+                        const newText = onCorrectObservation(selected.id, { obsId: correctingObsId, newValue: parsedNum, reason: correctReason });
+                        if (newText !== null) {
                           setCorrectingObsId(null);
-                          clearDraft();
+                          commitAction(newText, ["correctVal", "correctReason"]);
                         }
                       }}
                     >
@@ -396,20 +413,21 @@ export function ExperimentsView({
                 <button
                   type="button"
                   className="je-btn"
-                  disabled={blocked}
+                  disabled={actionsBlocked}
                   onClick={() => {
                     const num = obsValue.trim() === "" ? undefined : Number(obsValue.trim());
-                    if (onAddObservation(selected.id, {
+                    const newText = onAddObservation(selected.id, {
                       observedAt: obsDate,
                       group: obsGroup,
                       metric: obsMetric,
                       value: num,
                       unit: obsUnit,
                       note: obsNote,
-                    })) {
+                    });
+                    if (newText !== null) {
                       setObsValue("");
                       setObsNote("");
-                      clearDraft();
+                      commitAction(newText, ["obsDate", "obsGroup", "obsMetric", "obsValue", "obsUnit", "obsNote"]);
                     }
                   }}
                 >
@@ -427,12 +445,13 @@ export function ExperimentsView({
                   <button
                     type="button"
                     className="je-btn"
-                    disabled={blocked}
+                    disabled={actionsBlocked}
                     onClick={() => {
-                      if (onStageReview(selected.id, stageNote, stageNextDate)) {
+                      const newText = onStageReview(selected.id, stageNote, stageNextDate);
+                      if (newText !== null) {
                         setStageNote("");
                         setStageNextDate("");
-                        clearDraft();
+                        commitAction(newText, ["stageNote", "stageNextDate"]);
                       }
                     }}
                   >
@@ -446,7 +465,17 @@ export function ExperimentsView({
                   <h4 className="je-subtitle">暫停或結案</h4>
                   <div className="je-inline-form">
                     <input name="pauseReason" className="je-input" placeholder="暫停理由（選填）" disabled={blocked} value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} />
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => { if (onPause(selected.id, pauseReason)) clearDraft(); }}>暫停實驗</button>
+                    <button
+                      type="button"
+                      className="je-btn"
+                      disabled={actionsBlocked}
+                      onClick={() => {
+                        const newText = onPause(selected.id, pauseReason);
+                        if (newText !== null) commitAction(newText, ["pauseReason"]);
+                      }}
+                    >
+                      暫停實驗
+                    </button>
                   </div>
                   <div className="je-form-grid">
                     <label>結束日<input type="date" name="completeEndDate" className="je-input" disabled={blocked} value={completeEndDate} onChange={(e) => setCompleteEndDate(e.target.value)} /></label>
@@ -463,8 +492,13 @@ export function ExperimentsView({
                   <button
                     type="button"
                     className="je-btn je-btn-primary"
-                    disabled={blocked}
-                    onClick={() => { if (onComplete(selected.id, { endDate: completeEndDate, conclusion: completeConclusion, conclusionText: completeText, nextStep })) clearDraft(); }}
+                    disabled={actionsBlocked}
+                    onClick={() => {
+                      const newText = onComplete(selected.id, { endDate: completeEndDate, conclusion: completeConclusion, conclusionText: completeText, nextStep });
+                      if (newText !== null) {
+                        commitAction(newText, ["completeEndDate", "completeConclusion", "completeText"]);
+                      }
+                    }}
                   >
                     結案實驗
                   </button>
@@ -476,7 +510,17 @@ export function ExperimentsView({
                   <h4 className="je-subtitle">恢復實驗</h4>
                   <div className="je-inline-form">
                     <input type="date" name="resumeDate" className="je-input" disabled={blocked} value={resumeDate} onChange={(e) => setResumeDate(e.target.value)} />
-                    <button type="button" className="je-btn je-btn-primary" disabled={blocked} onClick={() => { if (onResume(selected.id, resumeDate, "")) clearDraft(); }}>恢復實驗</button>
+                    <button
+                      type="button"
+                      className="je-btn je-btn-primary"
+                      disabled={actionsBlocked}
+                      onClick={() => {
+                        const newText = onResume(selected.id, resumeDate, "");
+                        if (newText !== null) commitAction(newText, ["resumeDate"]);
+                      }}
+                    >
+                      恢復實驗
+                    </button>
                   </div>
                 </div>
               )}
@@ -486,7 +530,17 @@ export function ExperimentsView({
                   <h4 className="je-subtitle">中止實驗</h4>
                   <div className="je-inline-form">
                     <input name="abandonReason" className="je-input" placeholder="中止理由（必填）" disabled={blocked} value={abandonReason} onChange={(e) => setAbandonReason(e.target.value)} />
-                    <button type="button" className="je-btn je-btn-danger" disabled={blocked} onClick={() => { if (onAbandon(selected.id, abandonReason)) clearDraft(); }}>中止</button>
+                    <button
+                      type="button"
+                      className="je-btn je-btn-danger"
+                      disabled={actionsBlocked}
+                      onClick={() => {
+                        const newText = onAbandon(selected.id, abandonReason);
+                        if (newText !== null) commitAction(newText, ["abandonReason"]);
+                      }}
+                    >
+                      中止
+                    </button>
                   </div>
                 </div>
               )}

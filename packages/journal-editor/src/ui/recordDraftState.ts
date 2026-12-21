@@ -16,6 +16,11 @@ export const EMPTY_RECORD_DRAFT: RecordDraftState = {
 /** The main edit form; every unnamed input in a record form marks this field. */
 export const MAIN_FORM_FIELD = "form";
 
+/** True while the main edit form has changes that are not saved yet. */
+export function isMainFormDirty(state: RecordDraftState): boolean {
+  return state.dirtyFields.has(MAIN_FORM_FIELD);
+}
+
 /**
  * A draft conflicts only while it is dirty. Dirty fields are recorded by name,
  * so a partial save can keep unsaved transition fields dirty.
@@ -61,18 +66,18 @@ export function markRecordDraftField(
 }
 
 /**
- * A successful save consumes only the main edit form. Transition fields keep
- * their values and dirty guard until their own action succeeds or the user
- * discards the draft.
+ * A successful write consumes only the fields whose values it handled. Other
+ * fields keep their values and dirty guard until their own action succeeds or
+ * the user discards the draft.
  */
 export function commitRecordDraftSave(
   state: RecordDraftState,
   parseKey: string,
   newRawText: string,
-  consumedField: string = MAIN_FORM_FIELD,
+  consumedFields: readonly string[] = [MAIN_FORM_FIELD],
 ): RecordDraftState {
   const dirtyFields = new Set(state.dirtyFields);
-  dirtyFields.delete(consumedField);
+  for (const field of consumedFields) dirtyFields.delete(field);
   if (dirtyFields.size === 0) {
     return { baseline: null, dirtyFields };
   }

@@ -4,6 +4,7 @@ import {
   EMPTY_RECORD_DRAFT,
   MAIN_FORM_FIELD,
   commitRecordDraftSave,
+  isMainFormDirty,
   isRecordDraftConflict,
   markRecordDraftField,
   shouldResetRecordDraft,
@@ -38,22 +39,48 @@ export function useRecordFormDraft(
   };
 
   /**
+   * Call after a successful state action with the fields the action wrote.
+   * Everything typed elsewhere stays dirty, so a reload cannot drop it.
+   */
+  const commitAction = (newRecordRawText: string, consumedFields: readonly string[]) => {
+    if (!selected) return;
+    const next = commitRecordDraftSave(draft, selected.parseKey, newRecordRawText, consumedFields);
+    setDraft(next);
+    onDirtyChange(next.dirtyFields.size > 0);
+  };
+
+  /**
    * Call after a successful save of the main edit form. `newRecordRawText` is
    * the saved record block, so the remaining dirty fields are not mistaken for
    * a remote update.
    */
-  const commitSaved = (newRecordRawText: string) => {
-    if (!selected) return;
-    const next = commitRecordDraftSave(draft, selected.parseKey, newRecordRawText);
-    setDraft(next);
-    onDirtyChange(next.dirtyFields.size > 0);
-  };
+  const commitSaved = (newRecordRawText: string) => commitAction(newRecordRawText, [MAIN_FORM_FIELD]);
 
   // Any field change inside this container marks the draft dirty, including
   // action-specific fields added later, so none can be lost to a reload.
   const formProps = { onChange: markDirty };
 
-  return { conflict, shouldReset, clearDraft, commitSaved, formProps };
+  return {
+    conflict,
+    shouldReset,
+    clearDraft,
+    commitSaved,
+    commitAction,
+    mainDirty: isMainFormDirty(draft),
+    formProps,
+  };
+}
+
+/**
+ * State actions write the saved record, so they stay disabled until main edits
+ * are saved; otherwise the action would overwrite those edits.
+ */
+export function RecordDraftPendingMainBanner() {
+  return (
+    <div className="je-banner je-banner-warn" role="status">
+      主表單尚有未儲存的變更；請先儲存，再執行狀態操作，以免這些修正被覆蓋。
+    </div>
+  );
 }
 
 export function RecordDraftConflictBanner({ onReload }: { onReload: () => void }) {

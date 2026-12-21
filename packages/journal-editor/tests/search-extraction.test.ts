@@ -208,7 +208,7 @@ test("a partial save keeps unsaved review fields dirty and out of conflict", () 
   expect(isRecordDraftConflict(draft, { ...savedRecord, rawText: `${savedText}\nremote` })).toBe(true);
   expect(shouldResetRecordDraft(draft, { parseKey: "d-02" })).toBe(true);
 
-  const consumed = commitRecordDraftSave(draft, savedRecord.parseKey, savedText, "reviewEvidence");
+  const consumed = commitRecordDraftSave(draft, savedRecord.parseKey, savedText, ["reviewEvidence"]);
   expect(consumed.dirtyFields.size).toBe(0);
   expect(consumed.baseline).toBeNull();
 });

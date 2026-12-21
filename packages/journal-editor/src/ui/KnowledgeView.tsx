@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from "react";
 import type { JournalRecord, ParsedDocument } from "../model/types.ts";
 import { FilterBar, hasActiveFilters, matchesFilters, RECORD_TYPE_LABELS, type FilterState } from "./filterHelpers.tsx";
-import { RecordDraftConflictBanner, useRecordFormDraft } from "./recordFormDraft.tsx";
+import {
+  RecordDraftConflictBanner,
+  RecordDraftPendingMainBanner,
+  useRecordFormDraft,
+} from "./recordFormDraft.tsx";
 
 export function KnowledgeView({
   doc,
@@ -29,8 +33,8 @@ export function KnowledgeView({
   onDirtyChange: (dirty: boolean) => void;
   onCreate: (type: "mistake" | "insight", title: string, refs: string[], tags: string[]) => void;
   onSaveEdit: (recordId: string, patch: { title: string; refs: string[]; tags: string[]; sections: Record<string, string> }) => string | null;
-  onArchive: (recordId: string) => void;
-  onRestore: (recordId: string) => void;
+  onArchive: (recordId: string) => string | null;
+  onRestore: (recordId: string) => string | null;
   onOpenRecord: (record: JournalRecord) => void;
   onJumpToSource: (line: number) => void;
   onPreviewBlock: (record: JournalRecord) => void;
@@ -49,7 +53,8 @@ export function KnowledgeView({
   const [refsText, setRefsText] = useState("");
   const [tagsText, setTagsText] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
-  const { conflict, shouldReset, clearDraft, commitSaved, formProps } = useRecordFormDraft(selected, onDirtyChange);
+  const { conflict, shouldReset, clearDraft, commitSaved, commitAction, mainDirty, formProps } =
+    useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
     if (!selected) {
@@ -80,6 +85,8 @@ export function KnowledgeView({
   }, [selected?.parseKey, selected?.rawText, conflict, shouldReset]);
 
   const blocked = readOnly || Boolean(selected?.hasBlockingError) || conflict;
+  // State actions rewrite the saved block, so unsaved main edits must win first.
+  const actionsBlocked = blocked || mainDirty;
   const backlinkIds = selected?.id ? (doc.backlinks.get(selected.id) ?? []) : [];
 
   return (
@@ -176,14 +183,15 @@ export function KnowledgeView({
                     原文 L{selected.headingLine}
                   </button>
                   {selected.archivedDate ? (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onRestore(selected.id)}>還原</button>
+                    <button type="button" className="je-btn" disabled={actionsBlocked} onClick={() => { const newText = onRestore(selected.id); if (newText !== null) commitAction(newText, []); }}>還原</button>
                   ) : (
-                    <button type="button" className="je-btn" disabled={blocked} onClick={() => onArchive(selected.id)}>封存</button>
+                    <button type="button" className="je-btn" disabled={actionsBlocked} onClick={() => { const newText = onArchive(selected.id); if (newText !== null) commitAction(newText, []); }}>封存</button>
                   )}
                 </div>
               </div>
 
               {conflict && <RecordDraftConflictBanner onReload={clearDraft} />}
+              {!blocked && mainDirty && <RecordDraftPendingMainBanner />}
 
               <div className="je-form" {...formProps}>
                 <div className="je-form-grid">

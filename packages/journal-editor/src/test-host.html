@@ -6,74 +6,161 @@
     <style>
       body { font-family: system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
       header { padding: 8px 12px; background: #eee; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      button { cursor: pointer; }
+      textarea { width: 100%; height: 90px; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 11px; }
       iframe { flex: 1; border: none; width: 100%; }
-      pre { margin: 0; max-height: 110px; overflow: auto; background: #111; color: #ddd; padding: 6px 10px; font-size: 11px; }
+      pre { margin: 0; max-height: 90px; overflow: auto; background: #111; color: #ddd; padding: 6px 10px; font-size: 11px; }
     </style>
   </head>
   <body>
     <header>
       <strong>Local SN Test Host</strong>
-      <button id="btn-sample" type="button">Load 2030 Sample</button>
-      <button id="btn-empty" type="button">Load Empty</button>
-      <button id="btn-lock" type="button">Toggle Lock</button>
+      <button id="btn-push" type="button">推送目前文字（遠端更新）</button>
+      <button id="btn-sample" type="button">載入 2030 範例</button>
+      <button id="btn-empty" type="button">空白筆記</button>
+      <button id="btn-lock" type="button">切換鎖定</button>
     </header>
-    <iframe id="editor" src="./index.html?sn-android-compat=1"></iframe>
+    <textarea id="note-text" aria-label="目前筆記文字"></textarea>
+    <iframe id="editor"></iframe>
     <pre id="log"></pre>
     <script>
       const SAMPLE = `# 2030 年度日誌\n\n@journal(1) @year(2030)\n\n## 要不要採用批次處理？\n\n@type(decision) @id(d-01) @status(pending) @review(2030-04-10)\n\n### 選擇\n先試行批次處理。\n\n### 理由\n減少重複操作。\n\n### 預期結果\n每週操作次數低於 10 次。\n\n### 二元預測\n@confidence(70) @deadline(2030-04-10)\n\n試行第一週操作次數是否低於 10 次？\n判定標準：依工作紀錄計數。\n\n### 回顧歷史\n- 2030-04-01 @event(ev-01) @action(submit) 初次提交\n  confidence: 70\n  deadline: 2030-04-10\n\n## 比較兩種整理流程\n\n@type(experiment) @id(e-01) @status(running) @start(2030-04-01) @review(2030-04-08)\n\n### 假設\n先分類可減少整理時間。\n\n### 成功條件\n每批平均時間降低至少 10%。\n\n### 觀察\n- 2030-04-01 @obs(o-01) @group(A) @metric(duration) @value(20) @unit(min) 原流程\n- 2030-04-02 @obs(o-02) @group(B) @metric(duration) @value(17) @unit(min) 新流程\n\n## 每月檢查流程\n\n@type(review) @id(r-01) @status(active) @review(2030-04-30) @interval(1m)\n\n確認哪些步驟可以省略。\n`;
+
       const frame = document.getElementById("editor");
       const logEl = document.getElementById("log");
+      const noteTextEl = document.getElementById("note-text");
+      const params = new URLSearchParams(location.search);
+      const deferEditorStart = params.get("deferEditorStart") === "1";
+      const initialText = params.get("text");
       const sessionKey = "local-test-session";
-      let note = { uuid: "note-1", content: { text: SAMPLE, appData: { "org.standardnotes.sn": { locked: false } } } };
+
+      let note = {
+        uuid: "note-1",
+        content: { text: initialText ?? SAMPLE, appData: { "org.standardnotes.sn": { locked: false } } },
+      };
       let streamMessageId = null;
+      let saveCount = 0;
+      let lastSavedText = "";
+      let handshakeResolve;
+      let handshakeSettled = false;
+      const handshake = new Promise((resolve) => { handshakeResolve = resolve; });
+
+      noteTextEl.value = note.content.text;
 
       function log(msg) {
         logEl.textContent = `[${new Date().toISOString()}] ${msg}\n` + logEl.textContent;
       }
 
+      function settleHandshake() {
+        if (handshakeSettled) return;
+        handshakeSettled = true;
+        handshakeResolve();
+      }
+
       function sendContext(metaOnly = false) {
         if (!streamMessageId) return;
-        const payload = {
+        frame.contentWindow.postMessage({
           action: "reply",
           original: { messageId: streamMessageId },
           data: { item: { ...note, isMetadataUpdate: metaOnly } },
-        };
-        frame.contentWindow.postMessage(payload, "*");
+        }, "*");
       }
+
+      function sendRegistration() {
+        if (!frame.contentWindow) return;
+        frame.contentWindow.postMessage({
+          action: "component-registered",
+          sessionKey,
+          componentData: {},
+          data: { environment: "web", platform: "web", uuid: "local-test-host", activeThemeUrls: [] },
+        }, "*");
+      }
+
+      function refreshTextarea() {
+        noteTextEl.value = note.content.text;
+      }
+
+      function pushNote(nextText, metaOnly = false) {
+        note.content.text = nextText;
+        refreshTextarea();
+        sendContext(metaOnly);
+      }
+
+      window.__SN_MOCK_HOST__ = {
+        setNote(text, uuid = "note-1", locked = false) {
+          note = { uuid, content: { text, appData: { "org.standardnotes.sn": { locked } } } };
+          refreshTextarea();
+          log(`set note ${uuid} (${text.length} chars)`);
+        },
+        updateCurrentNote(text) {
+          log(`remote update (${text.length} chars)`);
+          pushNote(text);
+        },
+        pushTextarea() {
+          log("push textarea as remote update");
+          pushNote(noteTextEl.value);
+        },
+        setLocked(locked) {
+          note.content.appData["org.standardnotes.sn"].locked = locked;
+          log(`lock=${locked}`);
+          sendContext(true);
+        },
+        startEditor() {
+          if (!frame.getAttribute("src")) {
+            frame.src = "./index.html";
+            window.__SN_MOCK_HOST__.registrationTimer = setInterval(sendRegistration, 50);
+          }
+        },
+        registrationTimer: null,
+        waitForHandshake() {
+          return handshake;
+        },
+        getNoteText() {
+          return note.content.text;
+        },
+        getSaveCount() {
+          return saveCount;
+        },
+        getLastSavedText() {
+          return lastSavedText;
+        },
+      };
 
       window.addEventListener("message", (event) => {
         const msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
         if (!msg || !msg.action) return;
-        log(`<- ${msg.action}`);
         if (msg.action === "stream-context-item") {
           streamMessageId = msg.messageId;
+          clearInterval(window.__SN_MOCK_HOST__.registrationTimer);
           sendContext(false);
+          settleHandshake();
+          log("<- stream-context-item (replied)");
         } else if (msg.action === "save-items") {
           const item = msg.data?.items?.[0];
           if (item?.content?.text !== undefined) {
             note.content.text = item.content.text;
-            log(`saved ${note.content.text.length} chars`);
+            lastSavedText = item.content.text;
+            saveCount += 1;
+            refreshTextarea();
+            log(`saved ${item.content.text.length} chars (#${saveCount})`);
+          }
+          if (msg.messageId) {
+            frame.contentWindow.postMessage({ action: "reply", original: { messageId: msg.messageId }, data: {} }, "*");
           }
         }
       });
 
-      frame.addEventListener("load", () => {
-        frame.contentWindow.postMessage({ action: "component-registered", sessionKey, data: { platform: "web" } }, "*");
+      frame.addEventListener("load", sendRegistration);
+
+      document.getElementById("btn-push").addEventListener("click", () => window.__SN_MOCK_HOST__.pushTextarea());
+      document.getElementById("btn-sample").addEventListener("click", () => window.__SN_MOCK_HOST__.setNote(SAMPLE));
+      document.getElementById("btn-empty").addEventListener("click", () => window.__SN_MOCK_HOST__.setNote("", "note-empty"));
+      document.getElementById("btn-lock").addEventListener("click", () => {
+        const current = note.content.appData["org.standardnotes.sn"].locked;
+        window.__SN_MOCK_HOST__.setLocked(!current);
       });
 
-      document.getElementById("btn-sample").addEventListener("click", () => {
-        note = { uuid: "note-sample", content: { text: SAMPLE, appData: { "org.standardnotes.sn": { locked: false } } } };
-        sendContext(false);
-      });
-      document.getElementById("btn-empty").addEventListener("click", () => {
-        note = { uuid: "note-empty", content: { text: "", appData: { "org.standardnotes.sn": { locked: false } } } };
-        sendContext(false);
-      });
-      document.getElementById("btn-lock").addEventListener("click", () => {
-        const cur = note.content.appData["org.standardnotes.sn"].locked;
-        note.content.appData["org.standardnotes.sn"].locked = !cur;
-        sendContext(true);
-      });
+      if (!deferEditorStart) window.__SN_MOCK_HOST__.startEditor();
     </script>
   </body>
 </html>
