@@ -40,11 +40,11 @@ const missingEditorKitFactory: EditorKitFactory = () => {
 export type EditorKitBridgeState = {
   localDirty: boolean;
   saveRequested: boolean;
-  /** The pinned EditorKit API has no host-confirmed save signal. */
+  /** The pinned @standardnotes/component-relay transport has no host-confirmed save signal. */
   hostConfirmed: false;
 };
 
-/** The sole host transport and save owner. It deliberately uses only the pinned EditorKit API. */
+/** The sole host transport and save owner, backed by EditorKitRuntime and @standardnotes/component-relay. */
 export class EditorKitBridge {
   private kit?: BridgeKit;
   private latestNote?: HostNote;
