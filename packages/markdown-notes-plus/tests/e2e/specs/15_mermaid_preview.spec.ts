@@ -60,6 +60,11 @@ test.describe("Mermaid Writing preview", () => {
       source: "```mermaid\nerDiagram\n  USER ||--o{ NOTE : owns\n```\n",
       alt: "Mermaid entity relationship diagram",
     },
+    {
+      name: "mind map",
+      source: "```mermaid\nmindmap\n  root((專案規劃))\n    前端\n      React\n    後端\n      Go\n```\n",
+      alt: "Mermaid mind map diagram",
+    },
   ]) {
     test(`renders the allowed ${allowed.name} diagram type`, async ({ page }) => {
       const host = new MockHost(page);
@@ -70,6 +75,8 @@ test.describe("Mermaid Writing preview", () => {
       const block = editor.writingEditor.locator('.code-block-wrapper[data-language="mermaid"]');
       await block.getByRole("button", { name: "Render Mermaid preview" }).click();
       await expect(block.locator("img.mermaid-preview-image")).toHaveAttribute("alt", allowed.alt, { timeout: 15_000 });
+      await editor.switchMode("Source");
+      expect(await editor.getSourceText()).toBe(allowed.source);
     });
   }
 
@@ -173,6 +180,11 @@ test.describe("Mermaid Writing preview", () => {
     {
       name: "remote icon syntax",
       source: '```mermaid\nflowchart LR\n  A@{ icon: "logos:github", label: "Remote" }\n```\n',
+      message: "remote icon packs are not supported",
+    },
+    {
+      name: "mind map icon syntax",
+      source: "```mermaid\nmindmap\n  root\n    ::icon(fa fa-book)\n```\n",
       message: "remote icon packs are not supported",
     },
     {
