@@ -91,18 +91,10 @@ function tag(kind: Kind, f: Fields) {
     ")`"
   );
 }
-function siblingIndent(plan: Plan, kind: Kind) {
-  const entries =
-    kind === "once"
-      ? plan.once
-      : kind === "rule"
-        ? plan.rules
-        : plan.exceptions;
-  const first = entries.values().next().value as Entry | undefined;
-  if (!first) return "";
-  return plan.text.slice(
-    plan.text.lastIndexOf("\n", first.start - 1) + 1,
-    first.start,
+// The section's list indentation is shared by ordinary and managed items.
+function sectionIndent(text: string, pos: number) {
+  return (
+    /^(?:[ \t]*\r?\n)*([ ]{0,3})[-+*][ \t]+\S/.exec(text.slice(pos))?.[1] ?? ""
   );
 }
 function insert(plan: Plan, kind: Kind, title: string, f: Fields) {
@@ -111,7 +103,7 @@ function insert(plan: Plan, kind: Kind, title: string, f: Fields) {
   return (
     plan.text.slice(0, pos) +
     nl +
-    siblingIndent(plan, kind) +
+    sectionIndent(plan.text, pos) +
     "- " +
     (kind === "once" ? "[ ] " : "") +
     (title ? title + " " : "") +
