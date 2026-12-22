@@ -87,19 +87,31 @@ test("keeps an unsaved task draft through lock and remote updates", async ({
     frame.getByRole("button", { name, exact: true });
   const host = page.locator("#note-text");
   const title = frame.getByLabel("名稱");
+  const date = frame.getByLabel("日期", { exact: true });
+  const slot = frame.getByLabel("時段");
   const dialog = frame.getByRole("dialog", { name: "任務設定" });
   await frame.getByLabel("年度", { exact: true }).fill("2030");
   await button("預覽建立").click();
   await button("確認套用").click();
   await button("＋ 新增任務").click();
   await title.fill("未存草稿");
+  await date.fill("2030-01-07");
+  await slot.selectOption("PM");
   await page.locator("#btn-lock").click();
   await expect(dialog).toBeVisible();
   await expect(title).toHaveValue("未存草稿");
+  await expect(date).toHaveValue("2030-01-07");
+  await expect(slot).toHaveValue("PM");
+  for (const control of await dialog.locator("input, select").all())
+    await expect(control).toBeDisabled();
   await expect(button("儲存")).toBeDisabled();
   await page.locator("#btn-lock").click();
   await expect(button("儲存")).toBeEnabled();
+  for (const control of await dialog.locator("input, select").all())
+    await expect(control).toBeEnabled();
   await expect(title).toHaveValue("未存草稿");
+  await expect(date).toHaveValue("2030-01-07");
+  await expect(slot).toHaveValue("PM");
   await host.fill((await host.inputValue()) + "\n");
   await page.locator("#btn-push").click();
   await expect(title).toHaveValue("未存草稿");
@@ -110,6 +122,8 @@ test("keeps an unsaved task draft through lock and remote updates", async ({
   page.once("dialog", (dialog) => dialog.accept());
   await button("儲存").click();
   await expect(host).toHaveValue(/未存草稿/);
+  await expect(host).toHaveValue(/slot=PM;date=2030-01-07/);
+  await frame.getByLabel("指定日期").fill("2030-01-07");
   await frame.getByText("未存草稿", { exact: true }).click();
   await title.fill("改名草稿");
   await host.fill((await host.inputValue()) + "\n");

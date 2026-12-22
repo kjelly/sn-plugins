@@ -92,7 +92,8 @@ export function TaskForm({
           <input
             name="title"
             required
-            autoFocus
+            autoFocus={!locked}
+            disabled={locked}
             value={title}
             onChange={(e) => update({ title: e.target.value })}
           />
@@ -103,6 +104,7 @@ export function TaskForm({
             <input
               type="date"
               required
+              disabled={locked}
               value={date}
               min={min}
               max={max}
@@ -113,6 +115,7 @@ export function TaskForm({
             時段
             <select
               name="slot"
+              disabled={locked}
               value={slot}
               onChange={(e) => update({ slot: e.target.value })}
             >
@@ -128,6 +131,7 @@ export function TaskForm({
                 type="number"
                 name="est"
                 min="0"
+                disabled={locked}
                 value={est}
                 onChange={(e) => update({ est: e.target.value })}
               />
@@ -140,6 +144,7 @@ export function TaskForm({
                 type="number"
                 name="actual"
                 min="0"
+                disabled={locked}
                 value={actual}
                 onChange={(e) => update({ actual: e.target.value })}
               />
@@ -150,6 +155,7 @@ export function TaskForm({
           <label>
             重複
             <select
+              disabled={locked}
               value={freq}
               onChange={(e) => update({ freq: e.target.value })}
             >
@@ -161,7 +167,7 @@ export function TaskForm({
           </label>
         )}
         {freq && (
-          <fieldset>
+          <fieldset disabled={locked}>
             <label>
               間隔
               <input
