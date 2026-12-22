@@ -193,6 +193,56 @@ test("same-day moved instances retain distinct keys and a move can be undone ind
   ).toBe(sample);
 });
 
+test("indented section entries stay siblings across add, toggle and delete", () => {
+  const text = [
+    "> sn-yearly-planner:v1 year=2030 timezone=Etc/UTC week-start=MO",
+    "",
+    "## 固定任務規則",
+    "",
+    "  - 校對 `@yp-rule(id=r_11111111-1111-4111-8111-111111111111;freq=WEEKLY;interval=1;byday=MO;slot=AM;anchor=2030-01-07;from=2030-01-07)`",
+    "",
+    "## 單次任務",
+    "",
+    "  - [ ] 建立大綱 `@yp-once(id=o_22222222-2222-4222-8222-222222222222;date=2030-01-08;slot=PM)`",
+    "",
+    "## 實例狀態與例外",
+    "",
+    "  - `@yp-occ(rule=r_11111111-1111-4111-8111-111111111111;on=2030-01-07;state=done;completed=2030-01-07)`",
+    "",
+  ].join("\n");
+  const plan = parse(text);
+  expect(plan.errors).toEqual([]);
+  const added = parse(
+    addTask(plan, "once", "新任務", { date: "2030-01-09", slot: "AM" }),
+  );
+  expect(added.errors).toEqual([]);
+  expect(added.once.size).toBe(2);
+  expect(added.text).toContain("\n  - [ ] 新任務 ");
+  const task = week(added, "2030-01-09")
+    .flatMap((d) => d.tasks)
+    .find((t) => t.title === "新任務")!;
+  expect(change(added, task, { type: "delete" })).toBe(text);
+  const ruled = parse(
+    addTask(plan, "rule", "新規則", {
+      freq: "WEEKLY",
+      interval: "1",
+      byday: "MO",
+      slot: "AM",
+      anchor: "2030-01-07",
+      from: "2030-01-07",
+    }),
+  );
+  expect(ruled.errors).toEqual([]);
+  expect(ruled.rules.size).toBe(2);
+  expect(ruled.text).toContain("\n  - 新規則 ");
+  const rule = week(ruled, "2030-01-14")
+    .flatMap((d) => d.tasks)
+    .find((t) => t.title === "校對")!;
+  const toggled = parse(change(ruled, rule, { type: "toggle" }));
+  expect(toggled.errors).toEqual([]);
+  expect(toggled.exceptions.size).toBe(2);
+  expect(toggled.text).toContain("\n  - `@yp-occ(");
+});
 test("deleting an item preserves adjacent unindented prose, copying keeps the subtree", () => {
   const text = sample.replace("子清單。", "子清單。\n保留自由文字");
   const plan = parse(text);

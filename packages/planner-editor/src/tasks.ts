@@ -91,12 +91,27 @@ function tag(kind: Kind, f: Fields) {
     ")`"
   );
 }
+function siblingIndent(plan: Plan, kind: Kind) {
+  const entries =
+    kind === "once"
+      ? plan.once
+      : kind === "rule"
+        ? plan.rules
+        : plan.exceptions;
+  const first = entries.values().next().value as Entry | undefined;
+  if (!first) return "";
+  return plan.text.slice(
+    plan.text.lastIndexOf("\n", first.start - 1) + 1,
+    first.start,
+  );
+}
 function insert(plan: Plan, kind: Kind, title: string, f: Fields) {
   const pos = plan.insert.get(kind)!;
   const nl = plan.text.includes("\r\n") ? "\r\n" : "\n";
   return (
     plan.text.slice(0, pos) +
     nl +
+    siblingIndent(plan, kind) +
     "- " +
     (kind === "once" ? "[ ] " : "") +
     (title ? title + " " : "") +
