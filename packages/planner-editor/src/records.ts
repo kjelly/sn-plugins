@@ -1,7 +1,14 @@
 import { monday, addDays, type Fields } from "./calendar";
 import { parse, sections, type Entry, type Plan } from "./document";
-import { goalLabels, weekLabels } from "./relations";
-import { week, stats, tag, checkTitle, siblingIndent } from "./tasks";
+import { goalLabels, weekLabels, type Detail } from "./relations";
+import {
+  week,
+  stats,
+  tag,
+  checkTitle,
+  siblingIndent,
+  sameTitle,
+} from "./tasks";
 
 export type Edit = { start: number; end: number; text: string };
 export const nl = (p: Plan) => (p.text.includes("\r\n") ? "\r\n" : "\n");
@@ -54,6 +61,17 @@ export function assign(original: Fields, values: Fields) {
   return result;
 }
 
+// Recorded detail offsets locate the value, so the line prefix up to it is
+// the child indentation the document already uses for this entry.
+function detailIndent(p: Plan, detail?: Detail) {
+  if (!detail) return;
+  const line = p.text.slice(
+    p.text.lastIndexOf("\n", detail.start - 1) + 1,
+    detail.start,
+  );
+  return /^[ \t]*/.exec(line)?.[0];
+}
+
 export function recordEdits(
   p: Plan,
   kind: "goal" | "week",
@@ -70,12 +88,14 @@ export function recordEdits(
     : siblingIndent(p, kind);
   const eol = nl(p);
   const f = assign(old?.f ?? {}, values);
-  // Titles already in the plan were accepted by the parser, so only new or
-  // edited titles go through the stricter input validation.
+  const child =
+    kind === "goal"
+      ? (detailIndent(p, info?.details.values().next().value) ?? indent + "  ")
+      : indent;
   const name =
     kind === "week" && !title.trim()
       ? ""
-      : old && title.trim() === old.title
+      : old && sameTitle(old.title, title)
         ? old.title
         : checkTitle(title);
   const edits: Edit[] = [];
@@ -91,7 +111,7 @@ export function recordEdits(
     } else if (value) lines.push(label + "：" + value);
   }
   const additions = [...lines, ...extra]
-    .map((line) => eol + indent + (kind === "goal" ? "  " : "") + "- " + line)
+    .map((line) => eol + child + "- " + line)
     .join("");
   if (old) {
     const edit = replaceLine(old, f, name);

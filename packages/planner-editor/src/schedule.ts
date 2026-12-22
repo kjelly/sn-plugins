@@ -23,6 +23,7 @@ import {
   checkTitle,
   newId,
   siblingIndent,
+  sameTitle,
   tag,
   week,
   type Task,
@@ -61,7 +62,9 @@ export function splitRule(
     edits.push(replaceLine(rule, { ...old, until: addDays(on, -1) }));
   }
   if (replacement) {
-    const title = checkTitle(replacement.title);
+    const title = sameTitle(rule.title, replacement.title)
+      ? rule.title
+      : checkTitle(replacement.title);
     const f = assign(old, {
       byday: "",
       bymonthday: "",

@@ -206,6 +206,12 @@ export function checkTitle(value: string) {
     throw Error("名稱開頭請避免 Markdown 區塊語法");
   return value.trim();
 }
+// A parsed title may contain Markdown block syntax or backticks that the
+// editor rejects as new input. Compare through one predicate so every write
+// path treats an unchanged parsed title the same way.
+export function sameTitle(parsed: string, input: string) {
+  return input.trim() === parsed;
+}
 export function addTask(
   plan: Plan,
   kind: "once" | "rule",
@@ -306,9 +312,9 @@ export function change(plan: Plan, t: Task, action: Change) {
       put(f, "state", t.skipped ? undefined : "skipped");
       break;
     case "edit":
-      // Existing parsed titles may start with Markdown block syntax; only
-      // validate a title the user actually changed.
-      title = action.title === t.title ? title : checkTitle(action.title);
+      title = sameTitle(t.title, action.title)
+        ? title
+        : checkTitle(action.title);
       if (once) {
         f.date = action.date;
         f.slot = action.slot;

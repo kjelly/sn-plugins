@@ -269,3 +269,42 @@ test("nested headings keep week context and unchanged titles skip validation", (
     saveRecord(p, "week", "new `title`", { start: "2030-01-14" }, {}),
   ).toThrow("避免反引號");
 });
+
+test("goal details reuse the child indentation already in the document", () => {
+  const raw = sample
+    .replace("  - 方法：每月完成一章", "    - 方法：每月完成一章")
+    .replace("  - 資源：每週可用兩小時", "    - 資源：每週可用兩小時");
+  const p = checked(raw);
+  const saved = checked(
+    saveRecord(p, "goal", "發布操作手冊", { id: "g1" }, { 成功條件: "四章" }),
+  );
+  const details = saved.records.get(saved.goals.get("g1")!)!.details;
+  expect([...details.keys()]).toEqual(["成功條件", "方法", "資源"]);
+  expect(saved.text).toContain("    - 成功條件：四章");
+  const again = checked(
+    saveRecord(saved, "goal", "發布操作手冊", { id: "g1" }, { 成功條件: "五章" }),
+  );
+  expect(again.text).toBe(saved.text.replace("四章", "五章"));
+});
+
+test("rule splits accept an unchanged parsed title", () => {
+  for (const title of ["Run `npm test`", "#工作 校對"]) {
+    const p = checked(sample.replace("校對草稿", title));
+    const rule = [...p.rules.values()][0];
+    const next = checked(
+      splitRule(p, rule, "2030-01-09", {
+        title: rule.title,
+        fields: { slot: "PM", byday: rule.f.byday },
+      }).text,
+    );
+    expect(next.rules.get(rule.f.id)?.f.until).toBe("2030-01-08");
+    expect(
+      [...next.rules.values()].some(
+        (r) =>
+          r.title === title &&
+          r.f.slot === "PM" &&
+          r.f.from === "2030-01-09",
+      ),
+    ).toBe(true);
+  }
+});
