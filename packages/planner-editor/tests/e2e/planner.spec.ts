@@ -78,6 +78,43 @@ test("create, schedule, undo and round trip plain text", async ({ page }) => {
   await expect(host).toHaveValue("local + remote");
 });
 
+test("keeps an unsaved task draft through lock and remote updates", async ({
+  page,
+}) => {
+  await page.goto("/test-host.html?text=");
+  const frame = page.frameLocator("#editor");
+  const button = (name: string) =>
+    frame.getByRole("button", { name, exact: true });
+  const host = page.locator("#note-text");
+  const title = frame.getByLabel("名稱");
+  const dialog = frame.getByRole("dialog", { name: "任務設定" });
+  await frame.getByLabel("年度", { exact: true }).fill("2030");
+  await button("預覽建立").click();
+  await button("確認套用").click();
+  await button("＋ 新增任務").click();
+  await title.fill("未存草稿");
+  await page.locator("#btn-lock").click();
+  await expect(dialog).toBeVisible();
+  await expect(title).toHaveValue("未存草稿");
+  await expect(button("儲存")).toBeDisabled();
+  await page.locator("#btn-lock").click();
+  await expect(button("儲存")).toBeEnabled();
+  await expect(title).toHaveValue("未存草稿");
+  await host.fill((await host.inputValue()) + "\n");
+  await page.locator("#btn-push").click();
+  await expect(title).toHaveValue("未存草稿");
+  await button("儲存").click();
+  await expect(host).toHaveValue(/未存草稿/);
+  await frame.getByText("未存草稿", { exact: true }).click();
+  await title.fill("改名草稿");
+  await host.fill((await host.inputValue()) + "\n");
+  await page.locator("#btn-push").click();
+  await expect(title).toHaveValue("改名草稿");
+  await button("儲存").click();
+  await expect(frame.getByRole("alert")).toContainText("任務已變更");
+  await expect(title).toHaveValue("改名草稿");
+});
+
 test("narrow layout and recurring exception", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 850 });
   await page.goto("/test-host.html");

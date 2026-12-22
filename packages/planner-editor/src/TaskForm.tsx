@@ -7,7 +7,6 @@ export type Selection = {
   date: string;
   slot: string;
   task?: Task;
-  rev: number;
 };
 export function TaskForm({
   bridge,
@@ -24,7 +23,7 @@ export function TaskForm({
   locate: (line: number) => void;
 }) {
   const { task } = selection;
-  const { plan } = bridge.current!;
+  const { plan, locked } = bridge.current!;
   const [date, setDate] = useState(selection.date);
   const [freq, setFreq] = useState("");
   const min = plan.year + "-01-01",
@@ -87,6 +86,7 @@ export function TaskForm({
       >
         {error && <p role="alert">{error}</p>}
         <h2>{task ? (recurring ? "只改本次" : "編輯任務") : "新增任務"}</h2>
+        {locked && <p role="status">筆記已鎖定，解除後才能儲存。</p>}
         {recurring && (
           <p>
             原定 {task.on} · {task.base.title}
@@ -208,6 +208,7 @@ export function TaskForm({
             <>
               <button
                 type="button"
+                disabled={locked}
                 onClick={() =>
                   run(() => {
                     bridge.commit(rev, change(plan, task, { type: "copy" }));
@@ -219,6 +220,7 @@ export function TaskForm({
               </button>
               <button
                 type="button"
+                disabled={locked}
                 onClick={() =>
                   run(() => {
                     if (confirm("刪除「" + task.title + "」及完整子清單？")) {
@@ -235,7 +237,9 @@ export function TaskForm({
               </button>
             </>
           )}
-          <button className="primary">儲存</button>
+          <button className="primary" disabled={locked}>
+            儲存
+          </button>
         </div>
       </form>
     </dialog>

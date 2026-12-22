@@ -117,7 +117,7 @@ function App() {
           <button onClick={() => setLine(0)}>Source</button>
         )}
       </header>
-      {error && selection?.rev !== rev && <p role="alert">{error}</p>}
+      {error && !selection && <p role="alert">{error}</p>}
       <Suspense fallback={<p>載入原文…</p>}>
         {conflict ? (
           <Conflict {...props} />
@@ -161,7 +161,7 @@ function App() {
               <button
                 className="primary"
                 disabled={locked}
-                onClick={() => open({ rev, date, slot: "AM" })}
+                onClick={() => open({ date, slot: "AM" })}
               >
                 ＋ 新增任務
               </button>
@@ -218,7 +218,7 @@ function App() {
                         className="add"
                         disabled={locked || !day.startsWith(plan.year)}
                         aria-label={day + " " + slot + " 新增"}
-                        onClick={() => open({ rev, date: day, slot })}
+                        onClick={() => open({ date: day, slot })}
                       >
                         {slot} ＋
                       </button>
@@ -230,7 +230,7 @@ function App() {
                               className="title"
                               disabled={locked}
                               onClick={() =>
-                                open({ rev, date: day, slot, task: t })
+                                open({ date: day, slot, task: t })
                               }
                             >
                               {t.title}
@@ -285,7 +285,7 @@ function App() {
             <p>
               {plan.zone} · 點選任務名稱可編輯或改期，循環規則可在 Source 修改。
             </p>
-            {selection?.rev === rev && !locked && (
+            {selection && (
               <TaskForm
                 {...props}
                 error={error}
