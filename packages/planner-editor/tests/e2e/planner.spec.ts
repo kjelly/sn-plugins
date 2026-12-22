@@ -40,8 +40,19 @@ test("create, schedule, undo and round trip plain text", async ({ page }) => {
   await page.locator("#btn-push").click();
   await expect(frame.getByLabel("本地版本")).toHaveValue("local");
   await expect(frame.getByLabel("外部版本")).toHaveValue("remote");
+  const merged = frame.getByLabel("人工合併");
+  await merged.fill("local + remote");
+  await host.fill("remote two");
+  await page.locator("#btn-push").click();
+  await expect(frame.getByLabel("外部版本")).toHaveValue("remote two");
+  await expect(merged).toHaveValue("local + remote");
   await page.locator("#btn-lock").click();
   await expect(button("套用合併")).toBeDisabled();
+  await page.locator("#btn-lock").click();
+  await expect(merged).toHaveValue("local + remote");
+  page.once("dialog", (dialog) => dialog.accept());
+  await button("套用合併").click();
+  await expect(host).toHaveValue("local + remote");
 });
 
 test("narrow layout and recurring exception", async ({ page }) => {

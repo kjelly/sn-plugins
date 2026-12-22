@@ -120,7 +120,7 @@ function App() {
       {error && selection?.rev !== rev && <p role="alert">{error}</p>}
       <Suspense fallback={<p>載入原文…</p>}>
         {conflict ? (
-          <Conflict key={rev} {...props} />
+          <Conflict {...props} />
         ) : sourceOpen ? (
           <Source
             {...props}
