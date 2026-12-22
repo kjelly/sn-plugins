@@ -17,11 +17,14 @@ sources = [
   "packages/markdown-notes-plus/package.json",
   "packages/markdown-notes-plus/package-lock.json",
   "packages/journal-editor/package.json",
+  "packages/planner-editor/package.json",
   "packages/journal-editor/package-lock.json",
+  "packages/planner-editor/package-lock.json",
 ]
 run = '''
 npm --prefix packages/markdown-notes-plus ci
 npm --prefix packages/journal-editor ci
+npm --prefix packages/planner-editor ci
 '''
 
 [tasks."playwright:install"]
@@ -37,19 +40,21 @@ dir = "packages/markdown-notes-plus"
 run = "npx playwright install --with-deps chromium firefox"
 
 [tasks.lint]
-description = "Lint Markdown Notes+ and Journal Editor"
+description = "Lint all editors"
 depends = ["deps"]
 run = '''
 npm --prefix packages/markdown-notes-plus run lint
 npm --prefix packages/journal-editor run lint
+npm --prefix packages/planner-editor run lint
 '''
 
 [tasks.typecheck]
-description = "Type-check Markdown Notes+ and Journal Editor"
+description = "Type-check all editors"
 depends = ["deps"]
 run = '''
 npm --prefix packages/markdown-notes-plus run typecheck
 npm --prefix packages/journal-editor run typecheck
+npm --prefix packages/planner-editor run typecheck
 '''
 
 [tasks."test:unit"]
@@ -58,14 +63,16 @@ depends = ["deps"]
 run = '''
 npm --prefix packages/markdown-notes-plus run test:unit
 npm --prefix packages/journal-editor run test:unit
+npm --prefix packages/planner-editor run test:unit
 '''
 
 [tasks."test:integration"]
-description = "Run integration boundary suites for Markdown Notes+ and Journal Editor"
+description = "Run integration boundary suites for all editors"
 depends = ["deps"]
 run = '''
 npm --prefix packages/markdown-notes-plus run test:integration
 npm --prefix packages/journal-editor run test:integration
+npm --prefix packages/planner-editor run test:integration
 '''
 
 [tasks."test:e2e"]
@@ -168,7 +175,9 @@ depends = ["playwright:install:ci"]
 run = '''
 npm --prefix packages/markdown-notes-plus run typecheck
 npm --prefix packages/journal-editor run typecheck
+npm --prefix packages/planner-editor run typecheck
 npm --prefix packages/journal-editor run lint
+npm --prefix packages/planner-editor run lint
 for attempt in 1 2 3; do
   if npm --prefix packages/markdown-notes-plus test; then
     break
@@ -180,16 +189,22 @@ for attempt in 1 2 3; do
 done
 npm --prefix packages/markdown-notes-plus run test:unit
 npm --prefix packages/journal-editor run test:unit
+npm --prefix packages/planner-editor run test:unit
 npm --prefix packages/markdown-notes-plus run test:integration
 npm --prefix packages/journal-editor run test:integration
+npm --prefix packages/planner-editor run test:integration
 npm --prefix packages/markdown-notes-plus run test:e2e:release
 npm --prefix packages/journal-editor run test:e2e:record-drafts
+npm --prefix packages/planner-editor run test:e2e
 npm --prefix packages/markdown-notes-plus run build
 npm --prefix packages/journal-editor run build
+npm --prefix packages/planner-editor run build
 test -s packages/markdown-notes-plus/dist/index.html
 test -s packages/journal-editor/dist/index.html
+test -s packages/planner-editor/dist/index.html
 for asset in packages/markdown-notes-plus/dist/assets/*.js; do node --check "$asset"; done
 for asset in packages/journal-editor/dist/assets/*.js; do node --check "$asset"; done
+for asset in packages/planner-editor/dist/assets/*.js; do node --check "$asset"; done
 python3 scripts/build_test.py
 python3 scripts/build.py --owner test-owner --base-url https://example.invalid/sn-plugins
 npm --prefix packages/markdown-notes-plus run test:artifacts
@@ -219,3 +234,8 @@ trap 'rm -f "$scratch/base.ts"; rmdir "$scratch"' EXIT
 git show "${MERGE_BASE_REF:-origin/main}:packages/markdown-notes-plus/src/document/ThreeWayMerge.ts" > "$scratch/base.ts"
 bun tests/three-way-merge-diff.ts "$scratch/base.ts"
 '''
+
+[tasks."test:e2e:planner"]
+depends = ["playwright:install"]
+dir = "packages/planner-editor"
+run = "npm run test:e2e"

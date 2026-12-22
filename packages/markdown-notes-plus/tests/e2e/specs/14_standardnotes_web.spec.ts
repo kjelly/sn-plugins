@@ -219,6 +219,49 @@ test.describe("Standard Notes Web host integration", () => {
   test.setTimeout(120_000);
   test.skip(!standardNotesUrl, "Set E2E_STANDARDNOTES_WEB_URL to a running Standard Notes Web fork.");
 
+  if (target.key === "planner-editor") {
+    test("installs Planner, reopens Markdown and honors host locking", async ({ page }) => {
+      page.setDefaultTimeout(20_000);
+      const marker = `Planner Web ${Date.now()}`;
+      await page.goto(standardNotesUrl!);
+      await prepareOfflineWorkspace(page);
+      await installEditor(page);
+      await createNoteAndSelectEditor(page, marker);
+      await approveEditorActivationIfNeeded(page);
+      const frame = page.frameLocator(`iframe[src^="${editorUrl}"]`);
+      const button = (name: string) => frame.getByRole("button", { name, exact: true });
+      await button("預覽建立").click();
+      await button("確認套用").click();
+      await button("＋ 新增任務").click();
+      await frame.getByLabel("名稱").fill(marker);
+      await button("儲存").click();
+      await button("Source").click();
+      const source = frame.getByLabel("Markdown 原文", { exact: true });
+      const text = await source.inputValue();
+      expect(text).toContain("@yp-once(");
+      expect(text).toContain(marker);
+      await createAnotherNoteAndReopenByMarker(page, marker);
+      await button("Source").click();
+      await expect(source).toHaveValue(text);
+
+      const changeType = page.locator('[aria-label^="Change note type"],button[title="Change note type"]').first();
+      await changeType.click();
+      await page.getByText("Plain Text", { exact: true }).last().click();
+      const plain = page.locator("#note-text-editor");
+      await expect(plain).toHaveValue(text);
+      const edited = text.replace("[ ]", "[x]") + "\n- [ ] unscheduled";
+      await plain.fill(edited);
+      await changeType.click();
+      await page.getByText(target.name, { exact: true }).last().click();
+      await expect(frame.getByText("完成日 未知")).toBeVisible();
+      await button("Source").click();
+      await expect(source).toHaveValue(edited);
+      await preventEditingInHost(page);
+      await expect(source).toHaveJSProperty("readOnly", true);
+    });
+    return;
+  }
+
   if (target.key === "journal-editor") {
     test("installs Journal Editor, persists a journal and honors host locking", async ({ page }) => {
       const marker = `Journal Web ${Date.now()}`;

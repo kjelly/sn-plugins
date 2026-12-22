@@ -8,6 +8,7 @@ const port = Number(process.env.E2E_PORT ?? 5173);
 
 export default defineConfig({
   testDir: "./tests/e2e/specs",
+  outputDir: process.env.E2E_OUTPUT_DIR ?? "test-results",
   fullyParallel: false,
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
@@ -41,7 +42,7 @@ export default defineConfig({
     command: isProd
       ? `vite preview --host 127.0.0.1 --port ${port} --strictPort`
       : `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
-    url: `http://127.0.0.1:${port}/test-host.html`,
+    url: `http://127.0.0.1:${port}/${target.key === "planner-editor" ? "index.html" : "test-host.html"}`,
     reuseExistingServer: !process.env.CI && !isMobileProtocol && !process.env.E2E_STANDARDNOTES_WEB_URL,
     timeout: 30000,
   },

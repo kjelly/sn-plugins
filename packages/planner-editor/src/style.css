@@ -1,0 +1,241 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+main {
+  color-scheme: light;
+  --paper: #fbfaf6;
+  --card: white;
+  --line: #d7dfdb;
+  --ink: #183630;
+  --accent: #146856;
+  --night-paper: #172422;
+  --night-card: #20302e;
+  --night-line: #49605a;
+  --night-ink: #eef7f4;
+  --night-accent: #88dfbd;
+  background: var(--paper);
+  color: var(--ink);
+  min-height: 100vh;
+  padding: clamp(10px, 2vw, 28px);
+}
+main[data-theme="light"],
+main[data-theme="ink"] {
+  color-scheme: light;
+}
+main[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: var(--night-paper);
+  --card: var(--night-card);
+  --line: var(--night-line);
+  --ink: var(--night-ink);
+  --accent: var(--night-accent);
+}
+@media (prefers-color-scheme: dark) {
+  main[data-theme="auto"] {
+    color-scheme: dark;
+    --paper: var(--night-paper);
+    --card: var(--night-card);
+    --line: var(--night-line);
+    --ink: var(--night-ink);
+    --accent: var(--night-accent);
+  }
+}
+main[data-theme="ink"] {
+  --paper: white;
+  --card: white;
+  --ink: black;
+  --accent: black;
+  --line: black;
+}
+button,
+input,
+select,
+textarea,
+fieldset,
+dialog,
+article {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: inherit;
+  padding: 7px 10px;
+  font: inherit;
+  max-width: 100%;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+button:hover:enabled,
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.68;
+}
+button.primary,
+[aria-current="date"] {
+  background: var(--accent);
+  color: var(--paper);
+}
+.bar,
+fieldset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+header {
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+strong {
+  font-size: 1.35rem;
+  margin-right: auto;
+}
+.summary {
+  padding: 14px 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+.scroller {
+  overflow: auto;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(125px, 1fr));
+  gap: 5px;
+}
+.grid.single {
+  grid-template-columns: 1fr;
+}
+.cell {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px;
+  min-height: 130px;
+}
+.add,
+.title {
+  display: block;
+  border: 0;
+  text-align: left;
+  width: 100%;
+  padding: 5px;
+  font-weight: 600;
+}
+.add {
+  font-size: 12px;
+  color: var(--accent);
+}
+article {
+  margin: 4px 0;
+  background: var(--paper);
+  padding: 6px;
+}
+article button {
+  font-size: 13px;
+  padding: 5px;
+}
+.title {
+  font-size: 15px;
+  background: transparent;
+}
+.done .title {
+  text-decoration: line-through;
+}
+small {
+  display: block;
+  margin: 5px;
+  overflow-wrap: anywhere;
+}
+label {
+  display: block;
+  margin: 6px 0;
+  min-width: 0;
+}
+label :is(input:not([type="checkbox"]), select, textarea) {
+  display: block;
+  width: 100%;
+}
+input[type="number"] {
+  width: 8em !important;
+}
+dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(470px, 95vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 22px;
+  z-index: 2;
+  color: var(--ink);
+}
+dialog .bar {
+  margin-top: 14px;
+}
+h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+[role="alert"] {
+  background: var(--ink);
+  color: var(--paper);
+  padding: 9px;
+}
+.compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+textarea,
+.code pre {
+  font: 14px/22px monospace;
+  height: 50vh;
+  margin: 0;
+  padding: 9px;
+  overflow: auto;
+}
+.code {
+  display: flex;
+}
+.code pre {
+  overflow: hidden;
+  text-align: right;
+  min-width: 4em;
+}
+@media (max-width: 760px) {
+  .compare {
+    grid-template-columns: 1fr;
+  }
+  .compare textarea,
+  .compare pre {
+    height: 30vh;
+  }
+  button,
+  select,
+  input {
+    min-height: 42px;
+  }
+}
+
+dialog::backdrop {
+  background: #10232170;
+}
+dialog [role="alert"] {
+  position: static;
+  margin: 0 0 8px;
+  width: 100%;
+}

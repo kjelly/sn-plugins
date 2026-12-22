@@ -1,0 +1,219 @@
+import { test, expect } from "bun:test";
+import { parse, template } from "../src/document";
+import { addTask, change, stats, week } from "../src/tasks";
+import { today, validDate, occurs, validRule } from "../src/calendar";
+
+const sample = `> sn-yearly-planner:v1 year=2030 timezone=Etc/UTC week-start=MO
+
+# 2030 年度計畫
+
+## 年度目標
+- 發布操作手冊 \`@yp-goal(id=g1;period=2030;target=12;unit=章)\`
+  - 方法：每月完成一章
+  - 資源：每週可用兩小時
+
+## 週計畫
+### 2030-01-07
+- 本週完成第一節 \`@yp-week(start=2030-01-07;capacity=120;goal=g1)\`
+- 方法：先列大綱，再校對
+- 資源：兩次專注時段
+- 回顧：待填寫
+
+## 固定任務規則
+- 校對草稿 \`@yp-rule(id=r_11111111-1111-4111-8111-111111111111;freq=WEEKLY;interval=1;byday=MO,WE;slot=AM;anchor=2030-01-07;from=2030-01-07;goal=g1;est=30)\`
+
+## 單次任務
+- [ ] 建立大綱 \`@yp-once(id=o_22222222-2222-4222-8222-222222222222;date=2030-01-08;slot=PM;goal=g1;est=45)\`
+  - 保留這段補充說明與子清單。
+
+## 實例狀態與例外
+- \`@yp-occ(rule=r_11111111-1111-4111-8111-111111111111;on=2030-01-07;state=done;completed=2030-01-07;actual=25)\`
+
+## 年度回顧
+- 保留有效的方法與下年度調整方向。`;
+const start = "2030-01-07";
+test("issue 37 totals, move across weeks and complete by original identity", () => {
+  const p = parse(sample);
+  expect(p.errors).toEqual([]);
+  const days = week(p, start);
+  expect(stats(days)).toEqual({
+    total: 3,
+    done: 1,
+    est: 105,
+    remaining: 75,
+    actual: 25,
+    unknown: 0,
+    skipped: 0,
+  });
+  const t = days[2].tasks[0];
+  const moved = parse(
+    change(p, t, {
+      type: "edit",
+      title: t.title,
+      date: "2030-01-15",
+      slot: "PM",
+      est: "",
+      actual: "",
+    }),
+  );
+  expect(stats(week(moved, start))).toMatchObject({ total: 2, est: 75 });
+  const next = week(moved, "2030-01-15");
+  expect(stats(next).total).toBe(3);
+  const done = parse(change(moved, next[1].tasks[0], { type: "toggle" }));
+  expect(done.exceptions.get(t.key)?.f.state).toBe("done");
+  expect(week(done, "2030-01-15")[2].tasks[0].done).toBe(false);
+});
+test("manual edits retain unknown completion day and skip only one occurrence", () => {
+  const text = sample.replace("[ ]", "[X]").replace("MO,WE", "MO,FR");
+  const p = parse(text);
+  const days = week(p, start);
+  expect(days[1].tasks[0]).toMatchObject({ done: true, completed: undefined });
+  expect(days[2].tasks).toHaveLength(0);
+  const skipped = parse(change(p, days[4].tasks[0], { type: "skip" }));
+  expect(stats(week(skipped, start)).skipped).toBe(1);
+  expect(
+    change(skipped, week(skipped, start)[4].tasks[0], { type: "skip" }),
+  ).toBe(text);
+});
+test("CRLF, unknown fields, nested lists, fake markers and EOF", () => {
+  const fake = "- [ ] fake `@yp-once(id=o_fake;date=2030-01-08;slot=PM)`";
+  const text = sample
+    .replace("est=45", "x-foo=🌱;est=45")
+    .replace(
+      "## 實例",
+      "  " +
+        fake +
+        "\n\n~~~\n" +
+        fake +
+        "\n~~~\n\n> " +
+        fake +
+        "\n\n    " +
+        fake +
+        "\n\n<!--\n" +
+        fake +
+        "\n-->\n\n- [ ] 普通\n\n## 實例",
+    )
+    .replaceAll("\n", "\r\n");
+  const p = parse(text);
+  expect(p.text).toBe(text);
+  expect(p.once.size).toBe(1);
+  const t = week(p, start)[1].tasks[0];
+  expect(
+    change(p, t, {
+      type: "edit",
+      title: t.title,
+      date: "2030-01-10",
+      slot: "PM",
+      est: "45",
+      actual: "",
+    }),
+  ).toBe(text.replace("date=2030-01-08", "date=2030-01-10"));
+  expect(parse(change(p, t, { type: "copy" })).once.size).toBe(2);
+  expect(parse(change(p, t, { type: "delete" })).once.size).toBe(0);
+});
+test("invalid managed content blocks structured commands", () => {
+  for (const text of [
+    sample.replace(":v1", ":v2"),
+    sample.replace("Etc/UTC", "bad/zone"),
+    sample.replace("MO,WE", "WE"),
+    sample.replace("est=45", "est=45;est=1"),
+    sample.replace("2030-01-08", "2030-02-30"),
+    sample.replace("## 單次任務", "## 單次任務\n## 單次任務"),
+    sample.replace(
+      "## 單次任務",
+      "## 單次任務\n" + sample.split("\n").find((l) => l.includes("@yp-once")),
+    ),
+  ])
+    expect(parse(text).errors.length).toBeGreaterThan(0);
+});
+test("civil day, leap centuries, DST, timezone and recurrence phase", () => {
+  expect(validDate("2000-02-29")).toBe(true);
+  expect(validDate("2100-02-29")).toBe(false);
+  expect(today("America/New_York", new Date("2030-03-11T03:30Z"))).toBe(
+    "2030-03-10",
+  );
+  const rule = {
+    freq: "WEEKLY",
+    interval: "2",
+    byday: "MO",
+    anchor: "2029-12-24",
+    from: "2030-01-01",
+  };
+  expect(validRule(rule, "2030")).toBe(true);
+  expect(occurs(rule, start)).toBe(true);
+  expect(occurs(rule, "2030-01-14")).toBe(false);
+  const month = {
+    freq: "MONTHLY",
+    interval: "1",
+    anchor: "2030-01-01",
+    from: "2030-01-01",
+    bymonthday: "31",
+  };
+  expect(occurs(month, "2030-02-28")).toBe(false);
+  expect(occurs({ ...month, bymonthday: "-1" }, "2030-02-28")).toBe(true);
+  const daily = parse(
+    addTask(parse(template("2030", "Asia/Taipei")), "rule", "每天", {
+      freq: "DAILY",
+      slot: "AM",
+      anchor: start,
+      from: start,
+      interval: "3",
+    }),
+  );
+  expect(stats(week(daily, start)).total).toBe(3);
+});
+
+test("same-day moved instances retain distinct keys and a move can be undone independently", () => {
+  const original = parse(sample);
+  const t = week(original, start)[2].tasks[0];
+  const moved = parse(
+    change(original, t, {
+      type: "edit",
+      title: "另一次",
+      date: start,
+      slot: "AM",
+      est: "",
+      actual: "",
+    }),
+  );
+  const both = week(moved, start)[0].tasks;
+  expect(both.map((task) => task.on)).toEqual([start, "2030-01-09"]);
+  expect(both[0].done).toBe(true);
+  expect(both[1].done).toBe(false);
+  expect(() => change(moved, t, { type: "toggle" })).toThrow();
+  expect(
+    change(moved, both[1], {
+      type: "edit",
+      title: t.title,
+      date: t.on,
+      slot: t.slot,
+      est: "",
+      actual: "",
+    }),
+  ).toBe(sample);
+});
+
+test("deleting an item preserves adjacent unindented prose, copying keeps the subtree", () => {
+  const text = sample.replace("子清單。", "子清單。\n保留自由文字");
+  const plan = parse(text);
+  const task = week(plan, start)[1].tasks[0];
+  const removed = change(plan, task, { type: "delete" });
+  expect(removed).toContain("保留自由文字");
+  expect(removed).not.toContain("保留這段補充說明");
+  const copy = change(plan, task, { type: "copy" });
+  expect(copy.match(/保留自由文字/g)).toHaveLength(1);
+  expect(copy.match(/保留這段補充說明/g)).toHaveLength(2);
+});
+
+test("empty note, ordinary Markdown, yearly boundaries and malformed marker", () => {
+  expect(parse("").year).toBe("");
+  const plain = "# 筆記\n- [x] ordinary\n\n<!-- comment -->";
+  expect(parse(plain).text).toBe(plain);
+  const created = parse(template("2030", "Etc/UTC", plain));
+  expect(created.text.endsWith(plain)).toBe(true);
+  expect(stats(week(created, "2030-01-01")).total).toBe(0);
+  expect(week(created, "2030-01-01")[0].day).toBe("2029-12-31");
+  expect(
+    parse(sample.replace("est=45)`", "est=45")).errors.length,
+  ).toBeGreaterThan(0);
+});

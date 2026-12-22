@@ -710,12 +710,14 @@ test("plugin URL entry closes the keyboard before native Install interaction", a
   const installMethodEnd = source.indexOf("\n  async createNewNote", installMethodStart);
   const installMethod = source.slice(installMethodStart, installMethodEnd);
   const nativeContext = installMethod.indexOf('await browser.switchContext("NATIVE_APP");');
-  const hideKeyboard = installMethod.indexOf('await browser.executeScript("mobile: hideKeyboard", [{}]);');
-  const formInstall = installMethod.indexOf('const installButton = await $(\'(//*[@text="Install"])[last()]\');');
+  const enterUrl = installMethod.indexOf("await webInput.setValue(manifestUrl);");
+  const blur = installMethod.indexOf('await browser.executeScript("document.activeElement?.blur()", []);');
+  const formInstall = installMethod.indexOf('const installButton = await $(\'(//android.widget.EditText)[last()]/following::*[@text="Install" and @enabled="true"][1]\');');
 
-  assertEquals(nativeContext >= 0, true);
-  assertEquals(hideKeyboard > nativeContext, true);
-  assertEquals(formInstall > hideKeyboard, true);
+  assertEquals(enterUrl >= 0 && blur > enterUrl, true);
+  assertEquals(nativeContext > blur, true);
+  assertEquals(formInstall > nativeContext, true);
+  assertEquals(installMethod.includes("mobile: hideKeyboard"), false);
   assertEquals(installMethod.includes("await installButton.waitForDisplayed({ timeout: 5000 });"), true);
   assertEquals(installMethod.includes("await installButton.waitForEnabled({ timeout: 5000 });"), true);
   assertEquals(installMethod.includes('pressKey", [{ keycode: 4 }]'), false);

@@ -3,10 +3,11 @@
 export const editors = {
   "markdown-notes-plus": { identifier: "org.standardnotes.markdown-notes-plus", name: "Markdown Notes+" },
   "journal-editor": { identifier: "journal-editor", name: "Journal Editor" },
+  "planner-editor": { identifier: "planner-editor", name: "Planner Editor" },
 } as const;
 
 export function hostEditor(key = process.env.E2E_EDITOR ?? "markdown-notes-plus") {
-  if (key !== "markdown-notes-plus" && key !== "journal-editor") {
+  if (key !== "markdown-notes-plus" && key !== "journal-editor" && key !== "planner-editor") {
     throw new Error(`Unsupported E2E_EDITOR: ${key}`);
   }
   return { key, ...editors[key] };

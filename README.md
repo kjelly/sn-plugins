@@ -28,6 +28,8 @@ This starter intentionally keeps the release pipeline dependency-light: the repo
   - Markdown Notes+
 - an annual plain-Markdown journal editor:
   - Journal Editor (`packages/journal-editor/`)
+- an annual Markdown planner with weekly schedules and recurring tasks:
+  - [Planner Editor](packages/planner-editor/README.md)
 
 The editor lives in its own package directory at
 `packages/markdown-notes-plus/`. It keeps the repository
@@ -131,6 +133,9 @@ https://kjelly.github.io/sn-plugins/entries/markdown-notes-plus.json
 
 Journal Editor
 https://kjelly.github.io/sn-plugins/entries/journal-editor.json
+
+Planner Editor (after deployment)
+https://kjelly.github.io/sn-plugins/entries/planner-editor.json
 ```
 
 The generated Pages home page also lists the current manifest, runtime, and
