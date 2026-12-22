@@ -150,6 +150,30 @@ test("narrow layout and recurring exception", async ({ page }) => {
     ]);
 });
 
+test("recurring exception saves when the note ends without a final newline", async ({
+  page,
+}) => {
+  const text = [
+    "> sn-yearly-planner:v1 year=2030 timezone=Etc/UTC week-start=MO",
+    "",
+    "## 固定任務規則",
+    "",
+    "- 每日複習 `@yp-rule(id=r_11111111-1111-4111-8111-111111111111;freq=DAILY;interval=1;slot=AM;anchor=2030-01-01;from=2030-01-01)`",
+    "",
+    "## 單次任務",
+    "",
+    "## 實例狀態與例外",
+  ].join("\n");
+  await page.goto("/test-host.html?text=" + encodeURIComponent(text));
+  const frame = page.frameLocator("#editor");
+  const host = page.locator("#note-text");
+  await frame.getByLabel("指定日期").fill("2030-01-01");
+  const cell = frame.getByLabel("2030-01-01 AM 新增").locator("..");
+  await cell.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(host).toHaveValue(/on=2030-01-01;.*state=done/);
+  await expect(host).not.toHaveValue(/\n$/);
+});
+
 test("plain text and previews stay inert, discard without a save", async ({
   page,
 }) => {

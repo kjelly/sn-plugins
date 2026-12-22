@@ -166,8 +166,13 @@ function insert(plan: Plan, kind: Kind, title: string, f: Fields) {
     plan.text.slice(0, heading) + nl + indent + line + plan.text.slice(heading);
   if (safe(plan, kind, f, head, heading + nl.length, indent, line)) return head;
   const end = plan.ends.get(kind)!;
-  const lead = plan.text.slice(0, end).endsWith("\n") ? "" : nl;
-  const tail = plan.text.slice(0, end) + lead + line + nl + plan.text.slice(end);
+  const before = plan.text.slice(0, end);
+  const after = plan.text.slice(end);
+  const lead = before.endsWith("\n") ? "" : nl;
+  // At EOF, preserve whether the note ended with a newline so deleting the
+  // inserted entry restores the original text byte-for-byte.
+  const trail = after || before.endsWith("\n") ? nl : "";
+  const tail = before + lead + line + trail + after;
   if (safe(plan, kind, f, tail, end + lead.length, "", line)) return tail;
   throw Error("無法在不影響既有內容的情況下新增任務");
 }
@@ -193,8 +198,16 @@ export function addTask(
 }
 function remove(text: string, e: Entry) {
   const after = text.slice(e.end);
+  // Remove the whole line including its indentation. e.start points at the
+  // list marker, not at the whitespace before it.
   const start = text.lastIndexOf("\n", e.start - 1) + 1;
-  return text.slice(0, start) + after.replace(/^\r?\n/, "");
+  const before = text.slice(0, start);
+  // Remove the separator before the line, not the one after it. The latter
+  // belongs to the following block, and at EOF there is no following newline
+  // to absorb the removal.
+  if (before.endsWith("\r\n")) return before.slice(0, -2) + after;
+  if (before.endsWith("\n")) return before.slice(0, -1) + after;
+  return before + after.replace(/^\r?\n/, "");
 }
 export type Change =
   | { type: "toggle" | "skip" | "delete" | "copy" }

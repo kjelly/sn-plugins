@@ -290,6 +290,142 @@ test("insertion keeps non-bullet blocks out of the new item", () => {
     expect(change(added, task, { type: "delete" })).toBe(text);
   }
 });
+test("entry insertion round-trips at end of file with and without a final newline", () => {
+  const header =
+    "> sn-yearly-planner:v1 year=2030 timezone=Etc/UTC week-start=MO";
+  const exceptionsEOF = [
+    header,
+    "",
+    "## 固定任務規則",
+    "",
+    "- 每日複習 `@yp-rule(id=r_11111111-1111-4111-8111-111111111111;freq=DAILY;interval=1;slot=AM;anchor=2030-01-01;from=2030-01-01)`",
+    "",
+    "## 單次任務",
+    "",
+    "## 實例狀態與例外",
+  ].join("\n");
+  for (const text of [exceptionsEOF, exceptionsEOF + "\n"]) {
+    const plan = parse(text);
+    expect(plan.errors).toEqual([]);
+    const task = week(plan, "2030-01-01")
+      .flatMap((day) => day.tasks)
+      .find((item) => item.title === "每日複習")!;
+    const done = parse(change(plan, task, { type: "toggle" }));
+    expect(done.errors).toEqual([]);
+    const doneTask = week(done, "2030-01-01")
+      .flatMap((day) => day.tasks)
+      .find((item) => item.key === task.key)!;
+    expect(change(done, doneTask, { type: "toggle" })).toBe(text);
+
+    const skipped = parse(change(plan, task, { type: "skip" }));
+    expect(skipped.errors).toEqual([]);
+    const skippedTask = week(skipped, "2030-01-01")
+      .flatMap((day) => day.tasks)
+      .find((item) => item.key === task.key)!;
+    expect(change(skipped, skippedTask, { type: "skip" })).toBe(text);
+
+    const edited = parse(
+      change(plan, task, {
+        type: "edit",
+        title: task.title,
+        date: "2030-01-02",
+        slot: task.slot,
+        est: "",
+        actual: "",
+      }),
+    );
+    expect(edited.errors).toEqual([]);
+    const moved = week(edited, "2030-01-02")
+      .flatMap((day) => day.tasks)
+      .find((item) => item.key === task.key)!;
+    expect(
+      change(edited, moved, {
+        type: "edit",
+        title: task.title,
+        date: task.on,
+        slot: task.slot,
+        est: "",
+        actual: "",
+      }),
+    ).toBe(text);
+  }
+
+  const onceEOF = [
+    header,
+    "",
+    "## 固定任務規則",
+    "",
+    "## 實例狀態與例外",
+    "",
+    "## 單次任務",
+  ].join("\n");
+  for (const text of [onceEOF, onceEOF + "\n"]) {
+    const plan = parse(text);
+    expect(plan.errors).toEqual([]);
+    const added = parse(
+      addTask(plan, "once", "買牛奶", { date: "2030-01-02", slot: "AM" }),
+    );
+    expect(added.errors).toEqual([]);
+    expect(added.once.size).toBe(1);
+    const task = week(added, "2030-01-02")
+      .flatMap((day) => day.tasks)
+      .find((item) => item.title === "買牛奶")!;
+    expect(change(added, task, { type: "delete" })).toBe(text);
+  }
+
+  const blockedEOF = [
+    header,
+    "",
+    "## 固定任務規則",
+    "",
+    "## 實例狀態與例外",
+    "",
+    "## 單次任務",
+    "",
+    "  prose",
+  ].join("\n");
+  for (const text of [blockedEOF, blockedEOF + "\n"]) {
+    const plan = parse(text);
+    expect(plan.errors).toEqual([]);
+    const added = parse(
+      addTask(plan, "once", "買牛奶", { date: "2030-01-02", slot: "AM" }),
+    );
+    expect(added.errors).toEqual([]);
+    expect(added.once.size).toBe(1);
+    expect(added.text).toContain("\n- [ ] 買牛奶 ");
+    const task = week(added, "2030-01-02")
+      .flatMap((day) => day.tasks)
+      .find((item) => item.title === "買牛奶")!;
+    expect(change(added, task, { type: "delete" })).toBe(text);
+  }
+
+  const ruleEOF = [
+    header,
+    "",
+    "## 單次任務",
+    "",
+    "## 實例狀態與例外",
+    "",
+    "## 固定任務規則",
+  ].join("\n");
+  for (const text of [ruleEOF, ruleEOF + "\n"]) {
+    const plan = parse(text);
+    expect(plan.errors).toEqual([]);
+    const added = parse(
+      addTask(plan, "rule", "每日複習", {
+        freq: "DAILY",
+        interval: "1",
+        slot: "AM",
+        anchor: "2030-01-01",
+        from: "2030-01-01",
+      }),
+    );
+    expect(added.errors).toEqual([]);
+    expect(added.rules.size).toBe(1);
+    expect(added.text).toContain("\n- 每日複習 ");
+  }
+});
+
 test("deleting an item preserves adjacent unindented prose, copying keeps the subtree", () => {
   const text = sample.replace("子清單。", "子清單。\n保留自由文字");
   const plan = parse(text);
