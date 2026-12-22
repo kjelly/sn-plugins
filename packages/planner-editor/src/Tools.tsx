@@ -363,10 +363,19 @@ export function Panel({
           />
         )}
         {tool === "跨年草稿" && <Carry {...props} plan={plan} run={run} />}
-        {tool === "目標管理" && <Goals plan={plan} save={save} />}
+        {tool === "目標管理" && (
+          <Goals
+            plan={plan}
+            locked={locked}
+            save={save}
+            draft={forms.goal}
+            update={(goal) => bridge.editForms(bridge.revision, { goal })}
+          />
+        )}
         {tool === "週回顧" && (
           <Review
             plan={plan}
+            locked={locked}
             date={date}
             save={save}
             draft={forms.week}

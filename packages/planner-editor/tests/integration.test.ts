@@ -203,10 +203,13 @@ test("panel and review drafts follow the note without writing it", () => {
   const week = {
     start: "2030-01-07",
     values: { 實際成果: "完成兩章" },
+    base: { 實際成果: "待填寫" },
     snapshot: false,
   };
+  const goal = { id: "g1", values: { current: "3" }, base: { current: "0" } };
   b.editForms(b.revision, {
     panel: { tool: "週回顧", date: "2030-01-07" },
+    goal,
     week,
   });
   const remote = sample.replace("回顧:待填寫", "回顧:待補");
@@ -221,6 +224,7 @@ test("panel and review drafts follow the note without writing it", () => {
   expect(b.current!.forms.week).toBeUndefined();
   receive(remote);
   expect(b.current!.forms.week).toEqual(week);
+  expect(b.current!.forms.goal).toEqual(goal);
   expect(b.current!.forms.panel?.tool).toBe("週回顧");
   expect(b.current!.plan.text).toBe(remote);
   expect(saves).toHaveLength(0);

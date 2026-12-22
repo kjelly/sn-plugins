@@ -134,3 +134,91 @@ test("keeps an unsaved weekly review draft across remote edits, locks and note s
     await page.evaluate(() => window.__SN_MOCK_HOST__.getSaveCount()),
   ).toBe(0);
 });
+
+test("merges goal and review drafts with remote edits instead of restoring them", async ({
+  page,
+}) => {
+  const { button, dialog, host } = await open(page);
+  const saves = () =>
+    page.evaluate(() => window.__SN_MOCK_HOST__.getSaveCount());
+  const blocked = dialog
+    .getByRole("alert")
+    .filter({ hasText: "外部變更尚未確認" });
+
+  await button("目標管理").click();
+  await dialog.getByLabel("選擇目標").selectOption("g1");
+  await dialog.getByLabel("目前值").fill("3");
+  const remote = sample
+    .replace("target=12", "target=24")
+    .replace("方法：每月完成一章", "方法：每月完成兩章");
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    remote,
+  );
+  await expect(host).toHaveValue(remote);
+  await expect(dialog.getByLabel("目前值")).toHaveValue("3");
+  await expect(dialog.getByLabel("目標值")).toHaveValue("24");
+  await expect(dialog.getByLabel("方法", { exact: true })).toHaveValue(
+    "每月完成兩章",
+  );
+  await expect(dialog.getByText("以下欄位已在外部變更")).toHaveCount(0);
+  await button("儲存目標").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(host).toHaveValue(/target=24/);
+  await expect(host).toHaveValue(/current=3/);
+  await expect(host).toHaveValue(/方法[:：]每月完成兩章/);
+
+  await button("目標管理").click();
+  await dialog.getByLabel("選擇目標").selectOption("g1");
+  await dialog.getByLabel("目標值").fill("20");
+  const later = (await host.inputValue()).replace("target=24", "target=36");
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    later,
+  );
+  await expect(host).toHaveValue(later);
+  await expect(dialog.getByLabel("目標值")).toHaveValue("20");
+  await expect(dialog.getByText("以下欄位已在外部變更")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: /採用外部目標值「36」/ }),
+  ).toBeVisible();
+  const unsaved = await saves();
+  await button("儲存目標").click();
+  await expect(blocked).toBeVisible();
+  expect(await saves()).toBe(unsaved);
+  await expect(host).toHaveValue(later);
+  await dialog.getByRole("button", { name: /採用外部目標值/ }).click();
+  await expect(dialog.getByLabel("目標值")).toHaveValue("36");
+  await button("儲存目標").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(host).toHaveValue(/target=36/);
+  await expect(host).toHaveValue(/current=3/);
+
+  const saved = await host.inputValue();
+  await button("週回顧").click();
+  await dialog.getByLabel("實際成果").fill("完成兩章");
+  const overlap = saved.replace(
+    "- 回顧：待填寫",
+    "- 實際成果：遠端完成三章\n- 回顧：待填寫",
+  );
+  expect(overlap).not.toBe(saved);
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    overlap,
+  );
+  await expect(host).toHaveValue(overlap);
+  await expect(dialog.getByLabel("實際成果")).toHaveValue("完成兩章");
+  await expect(
+    dialog.getByRole("button", { name: /採用外部實際成果「遠端完成三章」/ }),
+  ).toBeVisible();
+  const retried = await saves();
+  await button("儲存週回顧").click();
+  await expect(blocked).toBeVisible();
+  expect(await saves()).toBe(retried);
+  await expect(host).toHaveValue(overlap);
+  await dialog.getByRole("button", { name: /採用外部實際成果/ }).click();
+  await expect(dialog.getByLabel("實際成果")).toHaveValue("遠端完成三章");
+  await button("儲存週回顧").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(host).toHaveValue(/實際成果[:：]遠端完成三章/);
+});

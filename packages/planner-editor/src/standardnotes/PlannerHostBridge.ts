@@ -1,6 +1,6 @@
 import type { TaskDraft } from "../tasks";
 import type { Tool } from "../Tools";
-import type { WeekDraft } from "../Review";
+import type { GoalDraft, WeekDraft } from "../Review";
 import { parse, type Plan } from "../document";
 import type { EditorKitDelegate } from "./AndroidCompatibleEditorKit";
 
@@ -34,6 +34,7 @@ type FormDrafts = {
   task?: TaskDraft;
   setup?: { year: string; zone: string };
   panel?: { tool: Tool; date: string };
+  goal?: GoalDraft;
   week?: WeekDraft;
 };
 type Session = {
@@ -131,6 +132,7 @@ export class PlannerHostBridge {
         (s.forms.task ||
           s.forms.setup ||
           s.forms.panel ||
+          s.forms.goal ||
           s.forms.week ||
           hasLocalText(s))
       )

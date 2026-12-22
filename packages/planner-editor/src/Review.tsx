@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { monday, type Fields } from "./calendar";
-import type { Entry, Plan } from "./document";
-import { GoalChoice, Priority, values } from "./Fields";
+import type { Plan } from "./document";
+import { GoalChoice, Priority } from "./Fields";
 import { goalLabels, weekLabels } from "./relations";
 import { balanceLabel, load, overview, progress, saveRecord } from "./records";
 import { newId } from "./tasks";
@@ -62,22 +62,91 @@ export function Annual({
 }
 type EditorProps = {
   plan: Plan;
+  locked: boolean;
   save: (produce: () => string, done?: () => void) => void;
 };
-function Details({
-  plan,
-  entry,
+
+// A panel edit keeps the value the note had when typing began, so a remote
+// change to the same field is reported instead of silently overwritten.
+export type Draft = { values: Fields; base: Fields };
+
+function typed<T extends Draft>(
+  draft: T,
+  current: Fields,
+  name: string,
+  value: string,
+): T {
+  return {
+    ...draft,
+    values: { ...draft.values, [name]: value },
+    base: { ...draft.base, [name]: draft.base[name] ?? current[name] ?? "" },
+  };
+}
+function drop<T extends Draft>(draft: T, name: string): T {
+  const values = { ...draft.values };
+  const base = { ...draft.base };
+  delete values[name];
+  delete base[name];
+  return { ...draft, values, base };
+}
+function merged(current: Fields, draft: Draft) {
+  return {
+    values: { ...current, ...draft.values },
+    conflicts: Object.keys(draft.values).filter(
+      (k) =>
+        draft.values[k] !== (current[k] ?? "") &&
+        (draft.base[k] ?? "") !== (current[k] ?? ""),
+    ),
+  };
+}
+const trimmed = (fields: Fields, keys: string[]) =>
+  Object.fromEntries(keys.map((k) => [k, (fields[k] ?? "").trim()]));
+const goalNames: Record<string, string> = {
+  title: "目標名稱",
+  period: "期間",
+  parent: "上層目標",
+  target: "目標值",
+  current: "目前值",
+  unit: "單位",
+};
+const weekNames: Record<string, string> = {
+  title: "本週預期成果",
+  capacity: "容量",
+  goal: "關聯目標",
+  priority: "優先順序",
+};
+function Overlap({
+  external,
+  conflicts,
   labels,
-  draft,
+  adopt,
+}: {
+  external: Fields;
+  conflicts: string[];
+  labels: Record<string, string>;
+  adopt: (name: string) => void;
+}) {
+  if (!conflicts.length) return null;
+  return (
+    <p role="alert">
+      以下欄位已在外部變更，請先確認：
+      {conflicts.map((k) => (
+        <button key={k} type="button" onClick={() => adopt(k)}>
+          採用外部{labels[k] ?? k}「{external[k] || "空白"}」
+        </button>
+      ))}
+    </p>
+  );
+}
+function Details({
+  labels,
+  fields,
   edit,
 }: {
-  plan: Plan;
-  entry?: Entry;
   labels: string[];
-  draft?: Fields;
-  edit?: (name: string, value: string) => void;
+  fields: Fields;
+  edit: (name: string, value: string) => void;
 }) {
-  const fields = entry && plan.records.get(entry)?.details;
   return (
     <div className="pairs">
       {labels.map((k) => (
@@ -85,9 +154,8 @@ function Details({
           {k}
           <input
             name={k}
-            defaultValue={edit ? undefined : fields?.get(k)?.value}
-            value={edit ? (draft?.[k] ?? fields?.get(k)?.value ?? "") : undefined}
-            onChange={edit ? (e) => edit(k, e.target.value) : undefined}
+            value={fields[k] ?? ""}
+            onChange={(e) => edit(k, e.target.value)}
           />
         </label>
       ))}
@@ -95,10 +163,33 @@ function Details({
   );
 }
 
-export function Goals({ plan, save }: EditorProps) {
-  const [id, setId] = useState("");
+export type GoalDraft = Draft & { id: string };
+export function Goals({
+  plan,
+  locked,
+  save,
+  draft,
+  update,
+}: EditorProps & {
+  draft?: GoalDraft;
+  update: (draft?: GoalDraft) => void;
+}) {
+  const [id, setId] = useState(draft?.id ?? "");
+  const kept: GoalDraft =
+    draft?.id === id ? draft : { id, values: {}, base: {} };
   const entry = plan.goals.get(id),
     f = entry?.f;
+  const info = entry && plan.records.get(entry);
+  const current: Fields = {
+    ...f,
+    title: entry?.title ?? "",
+    ...Object.fromEntries(
+      goalLabels.map((k) => [k, info?.details.get(k)?.value ?? ""]),
+    ),
+  };
+  const { values: fields, conflicts } = merged(current, kept);
+  const edit = (name: string, value: string) =>
+    update(typed(kept, current, name, value));
   const periods = [
     plan.year,
     ...[1, 2, 3, 4].map((q) => plan.year + "-Q" + q),
@@ -121,27 +212,28 @@ export function Goals({ plan, save }: EditorProps) {
         </select>
       </label>
       <form
-        key={id}
         onSubmit={(e) => {
           e.preventDefault();
-          const data = new FormData(e.currentTarget);
-          save(() =>
-            saveRecord(
-              plan,
-              "goal",
-              String(data.get("title")),
-              {
-                id: id || "g_" + newId(),
-                ...values(data, [
-                  "period",
-                  "parent",
-                  "target",
-                  "current",
-                  "unit",
-                ]),
-              },
-              values(data, goalLabels),
-            ),
+          save(
+            () => {
+              if (conflicts.length)
+                throw Error(
+                  "外部變更尚未確認：" +
+                    conflicts.map((k) => goalNames[k] ?? k).join("、"),
+                );
+              return saveRecord(
+                plan,
+                "goal",
+                fields.title ?? "",
+                {
+                  ...trimmed(fields, ["parent", "target", "current", "unit"]),
+                  id: id || "g_" + newId(),
+                  period: fields.period || plan.year,
+                },
+                trimmed(fields, goalLabels),
+              );
+            },
+            () => update(undefined),
           );
         }}
       >
@@ -152,20 +244,34 @@ export function Goals({ plan, save }: EditorProps) {
         )}
         <label>
           目標名稱
-          <input required name="title" defaultValue={entry?.title} />
+          <input
+            required
+            name="title"
+            value={fields.title ?? ""}
+            onChange={(e) => edit("title", e.target.value)}
+          />
         </label>
         <div className="pairs">
           <label>
             期間
-            <select name="period" defaultValue={f?.period}>
+            <select
+              name="period"
+              value={fields.period || plan.year}
+              onChange={(e) => edit("period", e.target.value)}
+            >
               {periods.map((d) => (
                 <option key={d}>{d}</option>
               ))}
             </select>
           </label>
-          <GoalChoice parent plan={plan} fields={f} />
+          <GoalChoice
+            parent
+            plan={plan}
+            fields={fields}
+            onChange={(parent) => edit("parent", parent)}
+          />
         </div>
-        <Details plan={plan} entry={entry} labels={goalLabels} />
+        <Details labels={goalLabels} fields={fields} edit={edit} />
         <div className="bar">
           <label>
             目標值
@@ -174,7 +280,8 @@ export function Goals({ plan, save }: EditorProps) {
               step="any"
               min="0"
               name="target"
-              defaultValue={f?.target}
+              value={fields.target ?? ""}
+              onChange={(e) => edit("target", e.target.value)}
             />
           </label>
           <label>
@@ -183,15 +290,28 @@ export function Goals({ plan, save }: EditorProps) {
               type="number"
               step="any"
               name="current"
-              defaultValue={f?.current}
+              value={fields.current ?? ""}
+              onChange={(e) => edit("current", e.target.value)}
             />
           </label>
           <label>
             單位
-            <input name="unit" defaultValue={f?.unit} />
+            <input
+              name="unit"
+              value={fields.unit ?? ""}
+              onChange={(e) => edit("unit", e.target.value)}
+            />
           </label>
         </div>
-        <button className="primary">儲存目標</button>
+        <Overlap
+          external={current}
+          conflicts={conflicts}
+          labels={goalNames}
+          adopt={(name) => update(drop(kept, name))}
+        />
+        <button className="primary" disabled={locked}>
+          儲存目標
+        </button>
       </form>
     </>
   );
@@ -199,13 +319,13 @@ export function Goals({ plan, save }: EditorProps) {
 
 // Typed review input belongs to the note, not to one mounted panel: keep it
 // with the session so a remote edit, lock change or note switch restores it.
-export type WeekDraft = {
+export type WeekDraft = Draft & {
   start: string;
-  values: Fields;
   snapshot: boolean;
 };
 export function Review({
   plan,
+  locked,
   save,
   date,
   draft,
@@ -220,31 +340,40 @@ export function Review({
   const info = record && plan.records.get(record);
   const s = load(plan, date);
   const kept: WeekDraft =
-    draft?.start === start ? draft : { start, values: {}, snapshot: false };
-  const value = (name: string, of = "") => kept.values[name] ?? of;
-  const edit = (name: string, v: string) =>
-    update({ ...kept, values: { ...kept.values, [name]: v } });
-  const fields = {
+    draft?.start === start
+      ? draft
+      : { start, values: {}, base: {}, snapshot: false };
+  const current: Fields = {
     ...record?.f,
-    goal: value("goal", record?.f.goal),
-    priority: value("priority", record?.f.priority),
+    title: record?.title ?? "",
+    ...Object.fromEntries(
+      weekLabels.map((k) => [k, info?.details.get(k)?.value ?? ""]),
+    ),
   };
-  const capacity = value("capacity", record?.f.capacity);
+  const { values: fields, conflicts } = merged(current, kept);
+  const edit = (name: string, v: string) =>
+    update(typed(kept, current, name, v));
+  const capacity = fields.capacity ?? "";
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        const data = new FormData(e.currentTarget);
         save(
-          () =>
-            saveRecord(
+          () => {
+            if (conflicts.length)
+              throw Error(
+                "外部變更尚未確認：" +
+                  conflicts.map((k) => weekNames[k] ?? k).join("、"),
+              );
+            return saveRecord(
               plan,
               "week",
-              String(data.get("title")),
-              { start, ...values(data, ["capacity", "priority", "goal"]) },
-              values(data, weekLabels),
-              data.has("snapshot"),
-            ),
+              fields.title ?? "",
+              { start, ...trimmed(fields, ["capacity", "priority", "goal"]) },
+              trimmed(fields, weekLabels),
+              kept.snapshot,
+            );
+          },
           () => update(undefined),
         );
       }}
@@ -282,17 +411,11 @@ export function Review({
         本週預期成果
         <input
           name="title"
-          value={value("title", record?.title)}
+          value={fields.title ?? ""}
           onChange={(e) => edit("title", e.target.value)}
         />
       </label>
-      <Details
-        plan={plan}
-        entry={record}
-        labels={weekLabels}
-        draft={kept.values}
-        edit={edit}
-      />
+      <Details labels={weekLabels} fields={fields} edit={edit} />
       <label>
         <input
           type="checkbox"
@@ -302,7 +425,15 @@ export function Review({
         />
         另存本週統計快照
       </label>
-      <button className="primary">儲存週回顧</button>
+      <Overlap
+        external={current}
+        conflicts={conflicts}
+        labels={weekNames}
+        adopt={(name) => update(drop(kept, name))}
+      />
+      <button className="primary" disabled={locked}>
+        儲存週回顧
+      </button>
       {info?.snapshots.map((s, i) => (
         <p key={i}>已存摘要：{s}</p>
       ))}
