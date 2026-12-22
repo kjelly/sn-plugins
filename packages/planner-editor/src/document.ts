@@ -117,6 +117,7 @@ export function parse(text: string) {
   const moved = new Map<string, Entry[]>(),
     scheduled = new Map<string, Entry[]>();
   const insert = new Map<Kind, number>();
+  const ends = new Map<Kind, number>();
   const doc = {
     text,
     year: "",
@@ -128,6 +129,7 @@ export function parse(text: string) {
     moved,
     scheduled,
     insert,
+    ends,
   };
   const blocks = fromMarkdown(text).children;
   const headers = blocks.filter(
@@ -162,9 +164,12 @@ export function parse(text: string) {
     error(header.start.line, "請使用有效的 IANA 時區");
   }
   let kind: Kind | undefined;
+  let open: Kind | undefined;
   for (const block of blocks) {
     const pos = block.position!;
     if (block.type === "heading") {
+      if (block.depth <= 2 && open && !ends.has(open))
+        ends.set(open, pos.start.offset!);
       const heading = text.slice(pos.start.offset, pos.end.offset).trim();
       kind =
         block.depth === 2
@@ -177,6 +182,7 @@ export function parse(text: string) {
           error(pos.start.line, "重複的章節 " + sections[kind]);
         insert.set(kind, pos.end.offset!);
       }
+      if (block.depth <= 2) open = kind;
       continue;
     }
     if (!kind || block.type !== "list") continue;
@@ -245,6 +251,7 @@ export function parse(text: string) {
         group(moved, f.moveTo, entry);
     }
   }
+  if (open && !ends.has(open)) ends.set(open, text.length);
   for (const k of Object.keys(sections) as Kind[])
     if (!insert.has(k)) error(1, "缺少 ## " + sections[k]);
   for (const { f, line } of exceptions.values()) {

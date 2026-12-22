@@ -262,6 +262,34 @@ test("ordinary checklist keeps its indentation across add and delete", () => {
     .find((t) => t.title === "買牛奶")!;
   expect(change(added, task, { type: "delete" })).toBe(text);
 });
+test("insertion keeps non-bullet blocks out of the new item", () => {
+  for (const block of [
+    "  1. buy milk\n  2. buy eggs",
+    "  prose",
+    "    code",
+  ]) {
+    const text = template("2030", "Etc/UTC").replace(
+      "## 單次任務\n",
+      "## 單次任務\n\n" + block + "\n",
+    );
+    const plan = parse(text);
+    expect(plan.errors).toEqual([]);
+    const added = parse(
+      addTask(plan, "once", "買牛奶", { date: "2030-01-02", slot: "AM" }),
+    );
+    expect(added.errors).toEqual([]);
+    expect(added.once.size).toBe(1);
+    expect(added.text).toContain(block);
+    expect(added.text).toContain("\n- [ ] 買牛奶 ");
+    expect(added.text.indexOf("- [ ] 買牛奶")).toBeGreaterThan(
+      added.text.indexOf(block),
+    );
+    const task = week(added, "2030-01-02")
+      .flatMap((d) => d.tasks)
+      .find((t) => t.title === "買牛奶")!;
+    expect(change(added, task, { type: "delete" })).toBe(text);
+  }
+});
 test("deleting an item preserves adjacent unindented prose, copying keeps the subtree", () => {
   const text = sample.replace("子清單。", "子清單。\n保留自由文字");
   const plan = parse(text);

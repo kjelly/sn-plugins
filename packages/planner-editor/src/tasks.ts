@@ -1,5 +1,5 @@
 import { addDays, monday, occurs, today, type Fields } from "./calendar";
-import { occurrenceKey, type Entry, type Plan, type Kind } from "./document";
+import { occurrenceKey, parse, type Entry, type Plan, type Kind } from "./document";
 
 export type Task = {
   key: string;
@@ -91,25 +91,62 @@ function tag(kind: Kind, f: Fields) {
     ")`"
   );
 }
-// The section's list indentation is shared by ordinary and managed items.
-function sectionIndent(text: string, pos: number) {
+// Match the section's first list item when prepending. The section end
+// fallback cannot absorb indented blocks into the new item.
+function listIndent(text: string, pos: number) {
   return (
     /^(?:[ \t]*\r?\n)*([ ]{0,3})[-+*][ \t]+\S/.exec(text.slice(pos))?.[1] ?? ""
   );
 }
-function insert(plan: Plan, kind: Kind, title: string, f: Fields) {
-  const pos = plan.insert.get(kind)!;
-  const nl = plan.text.includes("\r\n") ? "\r\n" : "\n";
+function safe(
+  plan: Plan,
+  kind: Kind,
+  f: Fields,
+  text: string,
+  start: number,
+  indent: string,
+  line: string,
+) {
+  const parsed = parse(text);
+  const index =
+    kind === "once"
+      ? parsed.once
+      : kind === "rule"
+        ? parsed.rules
+        : parsed.exceptions;
+  const added = index.get(
+    kind === "occ" ? occurrenceKey(f.rule!, f.on!) : f.id!,
+  );
+  if (!added) return false;
+  const counts = [plan.once.size, plan.rules.size, plan.exceptions.size];
+  counts[kind === "once" ? 0 : kind === "rule" ? 1 : 2]++;
   return (
-    plan.text.slice(0, pos) +
-    nl +
-    sectionIndent(plan.text, pos) +
+    parsed.errors.length === plan.errors.length &&
+    added.start === start + indent.length &&
+    added.end === start + indent.length + line.length &&
+    remove(text, added) === plan.text &&
+    [parsed.once.size, parsed.rules.size, parsed.exceptions.size].every(
+      (n, i) => n === counts[i],
+    )
+  );
+}
+function insert(plan: Plan, kind: Kind, title: string, f: Fields) {
+  const nl = plan.text.includes("\r\n") ? "\r\n" : "\n";
+  const line =
     "- " +
     (kind === "once" ? "[ ] " : "") +
     (title ? title + " " : "") +
-    tag(kind, f) +
-    plan.text.slice(pos)
-  );
+    tag(kind, f);
+  const heading = plan.insert.get(kind)!;
+  const indent = listIndent(plan.text, heading);
+  const head =
+    plan.text.slice(0, heading) + nl + indent + line + plan.text.slice(heading);
+  if (safe(plan, kind, f, head, heading + nl.length, indent, line)) return head;
+  const end = plan.ends.get(kind)!;
+  const lead = plan.text.slice(0, end).endsWith("\n") ? "" : nl;
+  const tail = plan.text.slice(0, end) + lead + line + nl + plan.text.slice(end);
+  if (safe(plan, kind, f, tail, end + lead.length, "", line)) return tail;
+  throw Error("無法在不影響既有內容的情況下新增任務");
 }
 export function checkTitle(value: string) {
   if (!value.trim() || /[\r\n`]/.test(value))
