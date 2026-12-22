@@ -200,3 +200,32 @@ test("list boundaries, HTML comments and prediction diagnostics use physical sou
   expect(doc.records[0].events).toHaveLength(0);
   expect(doc.diagnostics.map(d => d.code)).toContain("invalid-id");
 });
+
+test("backticks in fence info leave inline code as prose, while valid fences hide sample records", () => {
+  const text = [
+    "# J", "", "@journal(1) @year(2030)", "",
+    "```a ` b```", "## Visible", "@type(review) @id(first) @status(active)", "",
+    "````markdown", "```", "## Hidden", "@type(review) @id(fake) @status(active)", "````",
+    "~~~example `code`", "## Hidden", "@type(review) @id(also-fake) @status(active)", "~~~",
+    "## Next", "@type(review) @id(second) @status(active)",
+  ].join("\n");
+  expect(parseJournalDocument(text).records.map(r => r.id)).toEqual(["first", "second"]);
+});
+
+test("trimmed and legacy event blank lines preserve fields without absorbing separators", () => {
+  for (const blank of ["", "    "]) {
+    const text = [
+      "# J", "", "@journal(1) @year(2030)", "", "## Decision", "@type(decision) @id(d) @status(pending)",
+      "", "### 回顧歷史", "- 2030-01-01 @event(a) @action(submit) first",
+      "  rationale: one", blank, blank, "    ## still a detail", "  confidence: 70",
+      "", "- 2030-01-02 @event(b) @action(review) second", "  evidence: two", "", "free prose",
+    ].join("\n");
+    const events = parseJournalDocument(text).records[0].events;
+    expect(events).toHaveLength(2);
+    expect(events[0].fields.rationale).toBe("one\n\n\n## still a detail");
+    expect(events[0].details[0]).toBe("rationale: one\n\n\n## still a detail");
+    expect(events[0].fields.confidence).toBe("70");
+    expect(events[0].rawText).toEndWith("confidence: 70");
+    expect(events[1].rawText).toEndWith("evidence: two");
+  }
+});

@@ -320,13 +320,13 @@ const header = "# Annual\n\n@journal(1) @year(2030)\n\n";
 const decision = "## Decide\n\n@type(decision) @id(d)\n@status(draft) @review(2030-04-12)\n\n";
 
 test("multiline snapshots keep following fields, list boundaries, and CRLF", () => {
-  const raw = (header + decision + "### 選擇\nA\n### 理由\nwhy\n- low\n- fast\n### 預期結果\nok\n### 二元預測\n\n@confidence(70) @deadline(2030-04-10)\n\nworks\n判定標準：yes\n").replace(/\n/g, "\r\n");
+  const raw = (header + decision + "### 選擇\nA\n### 理由\nwhy\n\n- low\n- fast\n### 預期結果\nok\n### 二元預測\n\n@confidence(70) @deadline(2030-04-10)\n\nworks\n判定標準：yes\n").replace(/\n/g, "\r\n");
   const cmd = buildSubmitDecisionCommand(parseJournalDocument(raw), "d", { eventId: "submit" });
   if (!cmd.ok) throw Error(cmd.error);
   const text = applyMinimalEdit(raw, cmd.edit);
   expect(text).not.toMatch(/(?<!\r)\n/);
   const event = parseJournalDocument(text).records[0].events[0];
-  expect(event.fields.rationale).toBe("why\n- low\n- fast");
+  expect(event.fields.rationale).toBe("why\n\n- low\n- fast");
   expect(event.fields.confidence).toBe("70");
   expect(event.fields.proposition).toBe("works");
 });
@@ -361,6 +361,7 @@ test("correct only the observation range, preserving unknown tokens, dollar sign
   expect(next.rawText).toContain("### 假設\n" + line);
   expect(next.records[0].observations[0].rawLine).toEndWith("@value(2) @unit(ms) @source(x) $& $$50");
   expect(next.records[0].events[0].fields.reason).toBe(input.reason);
+  expect(next.rawText).toContain("  reason: fix\n\n    ## new");
   expect(buildAddObservationCommand(doc, "e", { observedAt: "2030-01-01", group: "a)", note: "" }).ok).toBe(false);
 });
 

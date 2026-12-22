@@ -101,8 +101,12 @@ function formatEventBlock(
   // Four spaces protect continuation lines from headings, fences and
   // field-like text embedded in user input. The first line uses two.
   const [heading, ...rest] = first.split(/\r\n?|\n/);
-  const body = details.map(detail => "  " + detail.split(/\r\n?|\n/).join(le + "    "));
-  return [heading, ...rest.map(line => "    " + line), ...body].join(le);
+  const indent = (line: string) => line.trim() ? "    " + line : "";
+  const body = details.map(detail => {
+    const [label, ...continuations] = detail.split(/\r\n?|\n/);
+    return ["  " + label, ...continuations.map(indent)].join(le);
+  });
+  return [heading, ...rest.map(indent), ...body].join(le);
 }
 
 function nowIso(now: Date): string {

@@ -151,8 +151,9 @@ export function computeTopLevelMask(lines: { text: string }[], includeLists = fa
       continue;
     }
 
-    const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(text);
-    if (fenceMatch) {
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    // CommonMark permits backticks in tilde fence info only.
+    if (fenceMatch && (fenceMatch[1][0] === "~" || !fenceMatch[2].includes("`"))) {
       fenceChar = fenceMatch[1][0];
       fenceLen = fenceMatch[1].length;
       previousBlank = false;
@@ -684,12 +685,19 @@ function parseEventsSection(
     let field: string | undefined;
     let j = i + 1;
     while (j < endIdx) {
-      const nextText = lines[j].text;
+      // Offline editors may strip the indentation on empty lines. Only
+      // consume those blanks when a field continuation follows them.
+      let next = j;
+      while (next < endIdx && !lines[next].text.trim()) next += 1;
+      if (next === endIdx) break;
+      const nextText = lines[next].text;
       if (field && nextText.startsWith("    ")) {
-        const continuation = nextText.slice(4);
-        fields[field] += "\n" + continuation;
-        details[details.length - 1] += "\n" + continuation;
-        j += 1;
+        const continuation = "\n".repeat(next - j + 1) + nextText.slice(4);
+        fields[field] += continuation;
+        details[details.length - 1] += continuation;
+        j = next + 1;
+      } else if (next !== j) {
+        break;
       } else if (/^(?: {2,}|\t)\S/.test(nextText)) {
         const trimmed = nextText.trim();
         details.push(trimmed);
