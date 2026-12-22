@@ -32,6 +32,7 @@ type Session = {
   status: "idle" | "sent" | "error";
   undo: string[];
   redo: string[];
+  merged?: string;
 };
 function session(id: string, text: string, locked: boolean): Session {
   return { id, plan: parse(text), locked, status: "idle", undo: [], redo: [] };
@@ -132,6 +133,11 @@ export class PlannerHostBridge {
   draft(rev: number, text?: string) {
     const s = this.guard(rev);
     s.source = text === s.plan.text ? undefined : text;
+    this.notify();
+  }
+  editMerge(rev: number, text: string) {
+    const s = this.guard(rev, true);
+    s.merged = text;
     this.notify();
   }
   private send(s: Session) {

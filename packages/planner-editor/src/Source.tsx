@@ -11,7 +11,7 @@ export type Props = {
 export function Conflict({ bridge, rev, run }: Props) {
   const s = bridge.current!;
   const local = s.source ?? s.plan.text;
-  const [merged, setMerged] = useState(local);
+  const merged = s.merged ?? local;
   return (
     <section>
       <h2>版本衝突 · 已暫停寫入</h2>
@@ -30,7 +30,7 @@ export function Conflict({ bridge, rev, run }: Props) {
         <textarea
           readOnly={s.locked}
           value={merged}
-          onChange={(e) => setMerged(e.target.value)}
+          onChange={(e) => bridge.editMerge(rev, e.target.value)}
         />
       </label>
       <button

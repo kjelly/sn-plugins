@@ -1,5 +1,20 @@
 import { parse } from "../../src/document";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+declare global {
+  interface Window {
+    __SN_MOCK_HOST__: { setNote(text: string, uuid?: string): void };
+  }
+}
+
+async function switchNote(page: Page, uuid: string, text: string) {
+  await page.evaluate(
+    ({ uuid, text }) => {
+      window.__SN_MOCK_HOST__.setNote(text, uuid);
+    },
+    { uuid, text },
+  );
+}
 
 test("create, schedule, undo and round trip plain text", async ({ page }) => {
   await page.goto("/test-host.html?text=");
@@ -50,6 +65,14 @@ test("create, schedule, undo and round trip plain text", async ({ page }) => {
   await expect(button("套用合併")).toBeDisabled();
   await page.locator("#btn-lock").click();
   await expect(merged).toHaveValue("local + remote");
+  await switchNote(page, "note-b", "B note");
+  await expect(
+    frame.getByLabel("Markdown 原文", { exact: true }),
+  ).toHaveValue("B note");
+  await switchNote(page, "note-1", "remote two");
+  await expect(merged).toHaveValue("local + remote");
+  await expect(frame.getByLabel("本地版本")).toHaveValue("local");
+  await expect(frame.getByLabel("外部版本")).toHaveValue("remote two");
   page.once("dialog", (dialog) => dialog.accept());
   await button("套用合併").click();
   await expect(host).toHaveValue("local + remote");
