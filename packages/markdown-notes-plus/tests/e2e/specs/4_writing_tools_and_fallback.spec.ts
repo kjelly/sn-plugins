@@ -153,11 +153,20 @@ test.describe("Writing Tools & Lossless Guard", () => {
     // Wait for Writing editor to initialize
     await expect(editor.status).toHaveText("Ready");
 
-    // Anchor the caret inside the final text block. A DOM range after
-    // the root's last child can map back to the heading in ProseMirror.
+    // A click can leave the caret in the heading during initial layout.
+    // Move to the document end and verify the selection before splitting.
     const paragraphs = editor.writingEditor.locator(":scope > p");
-    await paragraphs.filter({ hasText: /^Existing paragraph$/ }).click();
-    await page.keyboard.press("End");
+    const last = paragraphs.filter({ hasText: /^Existing paragraph$/ });
+    await last.click();
+    await page.keyboard.press("ControlOrMeta+End");
+    await expect.poll(() => last.evaluate(paragraph => {
+      const selection = paragraph.ownerDocument.getSelection();
+      if (!selection?.isCollapsed || !selection.focusNode || !paragraph.contains(selection.focusNode)) return false;
+      const prefix = paragraph.ownerDocument.createRange();
+      prefix.selectNodeContents(paragraph);
+      prefix.setEnd(selection.focusNode, selection.focusOffset);
+      return prefix.toString() === paragraph.textContent;
+    })).toBe(true);
     await page.keyboard.press("Enter");
     await expect(paragraphs).toHaveText(["Existing paragraph", ""]);
 
