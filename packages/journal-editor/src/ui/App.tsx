@@ -300,16 +300,15 @@ export function App() {
   };
 
   const openRecord = (record: JournalRecord, fromQueue = false) => {
-    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？")) return;
+    const nextTab: NavTab = record.type === "decision" ? "decisions"
+      : record.type === "experiment" ? "experiments" : record.type === "review" ? "reviews" : "knowledge";
+    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？", nextTab !== tab)) return;
     if (fromQueue) {
       savedQueueScrollRef.current = window.scrollY;
       setReturnToQueue(true);
     }
     setSelectedId(record.id);
-    if (record.type === "decision") setTab("decisions");
-    else if (record.type === "experiment") setTab("experiments");
-    else if (record.type === "review") setTab("reviews");
-    else setTab("knowledge");
+    setTab(nextTab);
   };
 
   const openBlockPreview = (record: JournalRecord) => {
@@ -323,7 +322,7 @@ export function App() {
 
   const recordExtraction = (
     recordId: string,
-    input: { knowledgeCode: string; extractionTitle?: string },
+    input: { knowledgeCode: string; extractionTitle?: string; extractionDate: string },
   ): boolean => {
     const guard = extractGuardRef.current;
     if (!guard) return false;
@@ -331,7 +330,7 @@ export function App() {
       notify("來源或文件版本已變更，已停止回寫；請複製提煉內容後關閉視窗。", "error");
       return false;
     }
-    const result = buildExtractKnowledgeCommand(doc, recordId, { ...input, today });
+    const result = buildExtractKnowledgeCommand(doc, recordId, { ...input, today: input.extractionDate });
     if (!result.ok) {
       notify(result.error, "error");
       return false;
@@ -593,7 +592,7 @@ export function App() {
               </div>
             </div>
           )}
-          <SourceView
+          <SourceView key={snap.noteUuid}
             text={snap.text}
             parsed={doc}
             readOnly={readOnly}
@@ -622,7 +621,7 @@ export function App() {
               偵測到不支援的日誌格式版本 <code>@journal({doc.header?.rawVersion})</code>，已停用所有結構化寫入。您仍可直接閱讀、編輯或下載原文。
             </span>
           </div>
-          <SourceView
+          <SourceView key={snap.noteUuid}
             text={snap.text}
             parsed={doc}
             readOnly={readOnly}
@@ -829,7 +828,7 @@ export function App() {
             {tab === "analytics" && <AnalyticsView doc={doc} />}
 
             {tab === "source" && (
-              <SourceView
+              <SourceView key={snap.noteUuid}
                 text={snap.text}
                 parsed={doc}
                 readOnly={readOnly}

@@ -119,21 +119,20 @@ export function computeDecisionCalibration(
     if (record.id && seenIds.has(record.id)) continue;
     if (record.id) seenIds.add(record.id);
 
+    const snapshot = extractFrozenConfidence(record);
+    const resolved = extractLatestResolvedResult(record);
+    const refDate = resolved?.date || snapshot?.date || record.reviewDate;
+    if (!matchesDateRange(refDate, filters.dateFrom, filters.dateTo)) continue;
     const hasPrediction = record.prediction !== undefined || record.predictionResult !== undefined;
     if (!hasPrediction) {
       excludedMissingPrediction += 1;
       continue;
     }
 
-    const snapshot = extractFrozenConfidence(record);
     if (!snapshot) {
       excludedMissingSnapshot += 1;
       continue;
     }
-
-    const resolved = extractLatestResolvedResult(record);
-    const refDate = resolved?.date || snapshot.date || record.reviewDate;
-    if (!matchesDateRange(refDate, filters.dateFrom, filters.dateTo)) continue;
 
     if (!resolved) {
       excludedUnresolved += 1;
@@ -238,7 +237,7 @@ export interface ExperimentAnalyticsReport {
   mixedUnitMetrics: string[];
 }
 
-function parseBaselineNumber(raw: string | undefined, metric: string): number | null {
+function parseBaselineNumber(raw: string | undefined, metric: string, unit: string, defaultUnit: string, single: boolean): number | null {
   if (!raw) return null;
   const lines = raw.split(/\r?\n/);
   for (const line of lines) {
@@ -246,13 +245,15 @@ function parseBaselineNumber(raw: string | undefined, metric: string): number | 
     if (!trimmed) continue;
     const metricMatch = new RegExp(`@metric\\(${escapeRegExp(metric)}\\)`).test(trimmed);
     const valMatch = /@value\(([+-]?\d+(?:\.\d+)?)\)/.exec(trimmed);
-    if (metricMatch && valMatch) {
+    const baselineUnit = /@unit\(([^)]+)\)/.exec(trimmed)?.[1].trim() ?? defaultUnit;
+    if (metricMatch && valMatch && baselineUnit === unit) {
       const n = Number(valMatch[1]);
       if (Number.isFinite(n)) return n;
     }
   }
-  const simpleMatch = /^([+-]?\d+(?:\.\d+)?)/.exec(raw.trim());
-  if (simpleMatch) {
+  if (!single) return null;
+  const simpleMatch = /^([+-]?\d+(?:\.\d+)?)\s*([\p{L}%µ°][\p{L}\d%µ°/]*)?$/u.exec(raw.trim());
+  if (simpleMatch && (simpleMatch[2] ?? defaultUnit) === unit) {
     const n = Number(simpleMatch[1]);
     if (Number.isFinite(n)) return n;
   }
@@ -290,19 +291,17 @@ export function computeExperimentMetrics(
       if (def.direction && !directionsByMetric.has(metricName)) {
         directionsByMetric.set(metricName, def.direction);
       }
-      if (!baselineByMetric.has(metricName)) {
-        const parsed = parseBaselineNumber(record.sections.get("基準")?.body, metricName);
-        if (parsed !== null) baselineByMetric.set(metricName, parsed);
-      }
     }
 
+    const metrics = new Set([...record.metricDefs.keys(), ...record.observations.map(o => o.metric).filter(Boolean)]);
     for (const obs of record.observations) {
       if (!matchesDateRange(obs.observedAt, filters.dateFrom, filters.dateTo)) continue;
       if (obs.value === undefined || !Number.isFinite(obs.value) || !obs.metric) {
         skippedMissingValue += 1;
         continue;
       }
-      const unit = obs.unit ?? "(無單位)";
+      const defaultUnit = record.metricDefs.get(obs.metric)?.unit ?? "(無單位)";
+      const unit = obs.unit ?? defaultUnit;
       const unitSet = unitsByMetric.get(obs.metric) ?? new Set<string>();
       unitSet.add(unit);
       unitsByMetric.set(obs.metric, unitSet);
@@ -318,9 +317,9 @@ export function computeExperimentMetrics(
       });
       grouped.set(key, bucket);
 
-      if (!baselineByMetric.has(obs.metric)) {
-        const parsed = parseBaselineNumber(record.sections.get("基準")?.body, obs.metric);
-        if (parsed !== null) baselineByMetric.set(obs.metric, parsed);
+      if (!baselineByMetric.has(key)) {
+        const parsed = parseBaselineNumber(record.sections.get("基準")?.body, obs.metric, unit, defaultUnit, metrics.size === 1);
+        if (parsed !== null) baselineByMetric.set(key, parsed);
       }
     }
   }
@@ -342,7 +341,7 @@ export function computeExperimentMetrics(
     const average = Math.round((sum / sorted.length) * 100) / 100;
     const latest = sorted[sorted.length - 1].value;
 
-    const explicitBaseline = baselineByMetric.get(data.metric) ?? null;
+    const explicitBaseline = baselineByMetric.get(data.metric + "::" + data.unit) ?? null;
     const groupAPoint = sorted.find((p) => p.group === "A" || p.group === "baseline");
     const baseline = explicitBaseline !== null
       ? explicitBaseline

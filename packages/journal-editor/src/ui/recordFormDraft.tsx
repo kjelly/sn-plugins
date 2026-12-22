@@ -64,6 +64,12 @@ export function useRecordFormDraft(
     conflict,
     shouldReset,
     clearDraft,
+    dropDirtyFields: (fields: string[]) => {
+      const dirtyFields = new Set(draft.dirtyFields);
+      for (const field of fields) dirtyFields.delete(field);
+      setDraft(dirtyFields.size ? { ...draft, dirtyFields } : EMPTY_RECORD_DRAFT);
+      onDirtyChange(dirtyFields.size > 0);
+    },
     commitSaved,
     commitAction,
     mainDirty: isMainFormDirty(draft),

@@ -369,3 +369,75 @@ test("a rejected create retains the draft until the user explicitly discards it"
   await expect(form.getByLabel("說明")).toHaveValue("");
   expect(await saveCount(page)).toBe(0);
 });
+
+test("completing an experiment keeps its conclusion through a later design save", async ({ page }) => {
+  const editor = await boot(page);
+  await openTab(editor, "實驗");
+  await selectRecord(editor, "比較兩種整理流程");
+  await editor.getByPlaceholder("暫停理由（選填）").fill("unused");
+  await editor.getByPlaceholder("純文字說明").fill("keep unsaved observation");
+  await editor.locator('[name="completeEndDate"]').fill("2030-04-25");
+  await editor.getByLabel("結論說明").fill("evidence retained");
+  await openTab(editor, "結案實驗");
+  await expectSaved(page, "@end(2030-04-25)");
+  await expect(editor.getByPlaceholder("純文字說明")).toHaveValue("keep unsaved observation");
+  await editor.getByLabel("下一步", { exact: true }).fill("after completion");
+  await openTab(editor, "儲存設計欄位");
+  await expectSaved(page, "after completion");
+  const saved = await page.evaluate(() => window.__SN_MOCK_HOST__.getLastSavedText());
+  expect(saved).toContain("@end(2030-04-25)");
+  expect(saved).toMatch(/### 結論\s+evidence retained/);
+});
+
+test("extraction event records the confirmed preview date", async ({ page }) => {
+  const editor = await boot(page);
+  await openTab(editor, "決策");
+  await selectRecord(editor, "要不要採用批次處理？");
+  await openTab(editor, "提煉知識");
+  const modal = editor.getByRole("dialog", { name: "提煉知識" });
+  await modal.getByLabel("核心主張*").fill("verify");
+  await modal.getByLabel("知識代碼*").fill("k-02");
+  await modal.getByLabel("提煉日期").fill("2030-05-02");
+  await modal.getByRole("checkbox").check();
+  await modal.getByRole("button", { name: "記錄提煉" }).click();
+  await expectSaved(page, "@action(extract)");
+  expect(await page.evaluate(() => window.__SN_MOCK_HOST__.getLastSavedText())).toMatch(/- 2030-05-02 .*@action\(extract\)/);
+});
+
+test("cancelled corrections release the draft guard and another experiment starts clean", async ({ page }) => {
+  const editor = await boot(page);
+  await page.evaluate(() => {
+    const host = window.__SN_MOCK_HOST__;
+    host.updateCurrentNote(host.getNoteText() + "\n## Second experiment\n\n@type(experiment) @id(e-02) @status(running)\n");
+  });
+  await openTab(editor, "實驗");
+  await selectRecord(editor, "比較兩種整理流程");
+  await editor.getByRole("button", { name: "更正", exact: true }).first().click();
+  const reason = editor.getByPlaceholder("更正理由（必填）");
+  await reason.fill("first correction");
+  await openTab(editor, "取消");
+  await selectRecord(editor, "Second experiment");
+  await expect(editor.getByLabel("標題", { exact: true })).toHaveValue("Second experiment");
+  await selectRecord(editor, "比較兩種整理流程");
+  await editor.getByRole("button", { name: "更正", exact: true }).first().click();
+  await reason.fill("second correction");
+  await editor.getByPlaceholder("暫停理由（選填）").fill("only for first experiment");
+  await editor.getByPlaceholder("純文字說明").fill("only for first observation");
+  page.once("dialog", dialog => dialog.accept());
+  await selectRecord(editor, "Second experiment");
+  await expect(reason).toHaveCount(0);
+  await expect(editor.getByPlaceholder("暫停理由（選填）")).toHaveValue("");
+  await expect(editor.getByPlaceholder("純文字說明")).toHaveValue("");
+  expect(await saveCount(page)).toBe(0);
+});
+
+test("switching ordinary Markdown notes resets the source draft without a save", async ({ page }) => {
+  const editor = await boot(page);
+  const source = editor.getByLabel("Markdown 原文", { exact: true });
+  await page.evaluate(() => window.__SN_MOCK_HOST__.setNote("first", "ordinary-a"));
+  await expect(source).toHaveValue("first");
+  await source.fill("private draft");
+  await page.evaluate(() => window.__SN_MOCK_HOST__.setNote("second", "ordinary-b"));
+  await expect(source).toHaveValue("second");
+  expect(await saveCount(page)).toBe(0);
+});

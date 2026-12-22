@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { applyMinimalEdit, buildSnoozeCommand } from "../src/commands/documentCommands.ts";
 import { getLocalToday } from "../src/model/dates.ts";
 import { parseJournalDocument } from "../src/parser/markdownParser.ts";
-import { computeNextRecurringDate, computeReviewQueue } from "../src/scheduler/reviewQueue.ts";
+import { computeSnoozeDate, computeNextRecurringDate, computeReviewQueue } from "../src/scheduler/reviewQueue.ts";
 import { ISSUE_36_SAMPLE } from "./parser.test.ts";
 
 test("fixed 2030-04-09 sample yields 1 overdue, 0 today, 2 upcoming; snooze +1d shifts next day", () => {
@@ -70,4 +70,10 @@ test("cross-year and multi-period overdue skip counts", () => {
 test("getLocalToday formats local calendar date regardless of UTC offset", () => {
   const d = new Date(2030, 0, 1, 0, 15, 0);
   expect(getLocalToday(d)).toBe("2030-01-01");
+});
+
+test("date overflow is a command error", () => {
+  const end = "9999-12-31";
+  for (const step of ["1d", "1m", "1y"]) expect(computeNextRecurringDate(end, step, end).ok).toBe(false);
+  for (const days of [1, Number.MAX_SAFE_INTEGER]) expect(computeSnoozeDate(end, end, end, days).ok).toBe(false);
 });

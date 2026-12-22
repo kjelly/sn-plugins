@@ -55,6 +55,13 @@ export function previewCarryOverPaste(targetDoc: ParsedDocument, pastedText: str
     : `# Carry-Over\n\n@journal(1) @year(2000)\n\n${trimmed}`;
   const parsedPaste = parseJournalDocument(synthetic);
 
+  if (parsedPaste.kind !== "journal") {
+    return {
+      addCount: 0, skipCount: 0, conflictCount: 1,
+      items: [{ id: "", type: "journal", title: "日誌", action: "conflict", rawBlock: trimmed, reason: "不支援的日誌版本" }],
+    };
+  }
+  const targetIds = new Set(targetDoc.records.map(record => record.id));
   const items: CarryOverPreviewItem[] = [];
   const seenInPaste = new Map<string, string>();
   let addCount = 0;
@@ -65,6 +72,12 @@ export function previewCarryOverPaste(targetDoc: ParsedDocument, pastedText: str
     const rawBlock = rec.rawText.trimEnd();
     const norm = normalizeForCompare(rawBlock);
 
+    if (rec.id && !targetDoc.recordsById.has(rec.id) && targetIds.has(rec.id)) {
+      conflictCount += 1;
+      items.push({ id: rec.id, type: rec.type, title: rec.title, action: "conflict", rawBlock,
+        reason: "目標日誌已有重複 ID" });
+      continue;
+    }
     if (!rec.hasExplicitId) {
       conflictCount += 1;
       items.push({
@@ -132,7 +145,11 @@ export function previewCarryOverPaste(targetDoc: ParsedDocument, pastedText: str
       continue;
     }
 
-    const missingRefs = rec.refs.filter(id => !parsedPaste.recordsById.has(id));
+    const missingRefs = rec.refs.filter(id => !parsedPaste.recordsById.has(id) && !targetDoc.recordsById.has(id));
+    const existingRefs = rec.refs.filter(id => !parsedPaste.recordsById.has(id) && targetDoc.recordsById.has(id));
+    const warnings = [];
+    if (missingRefs.length) warnings.push("未隨附引用 " + missingRefs.join("、") + "，請人工核對");
+    if (existingRefs.length) warnings.push("目標已有同名 ID " + existingRefs.join("、") + "，請人工核對是否為同一來源");
     seenInPaste.set(rec.id, norm);
     addCount += 1;
     items.push({
@@ -140,9 +157,7 @@ export function previewCarryOverPaste(targetDoc: ParsedDocument, pastedText: str
       type: rec.type,
       title: rec.title,
       action: "add",
-      reason: missingRefs.length
-        ? `未隨附引用 ${missingRefs.join("、")}，請人工核對新年度的同名 ID`
-        : "將新增至本年度日誌末尾",
+      reason: warnings.join("。") || "將新增至本年度日誌末尾",
       rawBlock,
     });
   }

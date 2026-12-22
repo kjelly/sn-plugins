@@ -29,7 +29,7 @@ export interface ReviewQueueResult {
   runningExperimentCount: number;
 }
 
-function isQueueCandidateTypeAndStatus(record: JournalRecord): boolean {
+export function isQueueCandidateTypeAndStatus(record: JournalRecord): boolean {
   if (record.type === "decision" && record.status === "pending") return true;
   if (record.type === "experiment" && (record.status === "running" || record.status === "paused")) return true;
   if (record.type === "review" && record.status === "active") return true;
@@ -124,7 +124,9 @@ export function computeSnoozeDate(
       return { ok: false, error: "延後天數必須為正整數" };
     }
     const base = compareDates(currentEffectiveDate, today) >= 0 ? currentEffectiveDate : today;
+    if (!isValidLocalDate(base)) return { ok: false, error: "無效的延後基準日" };
     target = addDays(base, targetOrDays);
+    if (!isValidLocalDate(target)) return { ok: false, error: "延後日期超出範圍" };
   } else {
     if (!isValidLocalDate(targetOrDays)) {
       return { ok: false, error: `無效的延後日期：${targetOrDays}` };
@@ -180,6 +182,7 @@ export function computeNextRecurringDate(
 
   while (steps < maxSteps) {
     candidate = addInterval(candidate, interval, anchorParsed.day);
+    if (!isValidLocalDate(candidate)) return { ok: false, error: "週期日期超出範圍" };
     steps += 1;
     if (compareDates(candidate, reviewDate) > 0 && compareDates(candidate, today) > 0) {
       return {

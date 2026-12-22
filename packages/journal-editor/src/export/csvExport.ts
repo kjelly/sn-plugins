@@ -1,6 +1,6 @@
 import type { ParsedDocument } from "../model/types.ts";
 
-const FORMULA_PREFIX_PATTERN = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX_PATTERN = /^(?:[\t\r\n]|[ \t\r\n]*[=+\-@])/;
 
 /**
  * Neutralizes spreadsheet formula injection (CWE-1236) and applies RFC 4180 quoting.

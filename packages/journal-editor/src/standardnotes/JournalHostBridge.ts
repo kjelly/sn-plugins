@@ -211,15 +211,11 @@ export class JournalHostBridge {
           this.store.initialize(incomingNote?.uuid, text, isLockedNote(incomingNote));
           this.onStatusChange();
         } else if (kind === "remote-update") {
-          const result = this.store.receiveRemote(text);
-          if (result === "conflict") {
-            this.cancelPendingSave();
-          } else if (result === "accepted") {
-            this.cancelPendingSave();
-            this.saveStatus = "idle";
-            this.lastError = undefined;
-            this.onStatusChange();
-          }
+          this.store.receiveRemote(text);
+          this.cancelPendingSave();
+          this.saveStatus = "idle";
+          this.lastError = undefined;
+          this.onStatusChange();
         }
       },
       handleRequestForContentHeight: () =>
@@ -228,6 +224,7 @@ export class JournalHostBridge {
         if (this.disposed) return;
         if (locked) {
           this.cancelPendingSave();
+          if (this.saveStatus === "pending") this.saveStatus = "idle";
         }
         this.store.setLocked(locked);
         this.onStatusChange();

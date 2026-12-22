@@ -357,7 +357,7 @@ export function DecisionsView({
                           },
                           prediction: predEnabled
                             ? {
-                                confidence: /^\d+$/.test(predConfidence.trim()) ? Number(predConfidence.trim()) : undefined,
+                                confidence: predConfidence.trim() ? Number(predConfidence) : undefined,
                                 deadline: predDeadline || undefined,
                                 proposition: predProp,
                                 criteria: predCriteria,
@@ -426,6 +426,7 @@ export function DecisionsView({
                           });
                           if (newText !== null) {
                             commitAction(newText, [
+                              "cancelReason",
                               "reviewActual",
                               "reviewOutcome",
                               "reviewPredResult",
@@ -479,7 +480,7 @@ export function DecisionsView({
                           disabled={actionsBlocked}
                           onClick={() => {
                             const newText = onCancel(selected.id, cancelReason);
-                            if (newText !== null) commitAction(newText, ["cancelReason"]);
+                            if (newText !== null) commitAction(newText, ["cancelReason", "reviewActual", "reviewOutcome", "reviewPredResult", "reviewEvidence", "reviewLessons", "reviewNextStep"]);
                           }}
                         >
                           取消決策

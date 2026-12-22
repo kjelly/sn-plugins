@@ -185,3 +185,17 @@ test("P1 experiment analytics: zero baseline, mixed units, and explicit directio
   expect(noDirGroup.trendStatus).toBe("neutral");
   expect(noDirGroup.trendLabel).toBe("未指定方向");
 });
+
+test("baselines respect declared units and ignore dates and list prefixes", () => {
+  const report = (baseline: string) => computeExperimentMetrics(parseJournalDocument(
+    "# J\n\n@journal(1) @year(2030)\n\n## E\n@type(experiment) @id(e) @status(running)\n\n### 基準\n" +
+    baseline + "\n\n### 指標\n- @metric(time) @unit(ms)\n\n### 觀察\n" +
+    "- 2030-01-01 @obs(a) @metric(time) @value(5)\n- 2030-01-02 @obs(b) @metric(time) @value(1) @unit(s)\n",
+  ).records).groups;
+  for (const baseline of ["2030-01-01", "1. previous run"]) {
+    expect(report(baseline).find(g => g.unit === "ms")?.baseline).toBe(5);
+  }
+  const groups = report("10 ms");
+  expect(groups.find(g => g.unit === "ms")?.baseline).toBe(10);
+  expect(groups.find(g => g.unit === "s")?.baseline).toBe(1);
+});

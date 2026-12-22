@@ -291,7 +291,7 @@ export function ExtractKnowledgeModal({
   readOnly: boolean;
   onClose: () => void;
   onNotify: (msg: string, kind?: "info" | "error") => void;
-  onRecord: (input: { knowledgeCode: string; extractionTitle?: string }) => boolean;
+  onRecord: (input: { knowledgeCode: string; extractionTitle?: string; extractionDate: string }) => boolean;
 }) {
   const [title, setTitle] = useState(record.title);
   const [coreClaim, setCoreClaim] = useState("");
@@ -348,7 +348,7 @@ export function ExtractKnowledgeModal({
   const recordExtraction = () => {
     if (!generated.ok || readOnly || !code || duplicate) return;
     if (confirmedMarkdown !== generated.markdown) return;
-    if (onRecord({ knowledgeCode: code, extractionTitle: title.trim() })) {
+    if (onRecord({ knowledgeCode: code, extractionDate, extractionTitle: title.trim() })) {
       setRecordedCodes((prev) => (prev.includes(code) ? prev : [...prev, code]));
       savedSignatureRef.current = draftSignature;
     }

@@ -14,7 +14,8 @@ import {
   type PredictionResult,
   type RecordType,
 } from "../model/types.ts";
-import { computeNextRecurringDate, computeSnoozeDate } from "../scheduler/reviewQueue.ts";
+import { computeTopLevelMask } from "../parser/markdownParser.ts";
+import { isQueueCandidateTypeAndStatus, computeNextRecurringDate, computeSnoozeDate } from "../scheduler/reviewQueue.ts";
 import { previewCarryOverPaste } from "../carryover/carryOver.ts";
 
 export interface TextEdit {
@@ -69,9 +70,17 @@ function getRecordOrFail(doc: ParsedDocument, recordId: string): { ok: true; rec
   return { ok: true, record };
 }
 
-function hasEventId(record: JournalRecord, eventId: string | undefined): boolean {
-  if (!eventId) return false;
-  return record.events.some((ev) => ev.id === eventId);
+function duplicateEvent(doc: ParsedDocument, record: JournalRecord, eventId?: string): CommandResult | undefined {
+  if (!eventId || !doc.records.some(r => r.events.some(ev => ev.id === eventId))) return;
+  return {
+    ok: true,
+    noop: true,
+    edit: {
+      startOffset: record.range.startOffset, endOffset: record.range.endOffset,
+      expectedSlice: record.rawText, replacement: record.rawText,
+      description: "重複操作已略過", recordId: record.id, eventId,
+    },
+  };
 }
 
 function makeEventId(provided?: string): string {
@@ -89,8 +98,11 @@ function formatEventBlock(
 ): string {
   const atPart = at ? ` @at(${at})` : "";
   const first = `- ${date}${atPart} @event(${eventId}) @action(${action}) ${summary}`;
-  if (details.length === 0) return first;
-  return [first, ...details.map((d) => `  ${d}`)].join(le);
+  // Four spaces protect continuation lines from headings, fences and
+  // field-like text embedded in user input. The first line uses two.
+  const [heading, ...rest] = first.split(/\r\n?|\n/);
+  const body = details.map(detail => "  " + detail.split(/\r\n?|\n/).join(le + "    "));
+  return [heading, ...rest.map(line => "    " + line), ...body].join(le);
 }
 
 function nowIso(now: Date): string {
@@ -126,62 +138,35 @@ function updateMetadataInRecordBlock(
   }
   if (metaIdx === -1) return recordRaw;
 
-  const existingTokens: Array<{ key: string; value: string }> = [];
-  const tokenRe = /@([A-Za-z0-9_-]+)\(([^)]*)\)/g;
-  // Handle single or multi-line metadata paragraph.
+  // Patch tokens in place so unchanged metadata retains its layout.
   let metaEndIdx = metaIdx + 1;
   while (metaEndIdx < lines.length && lines[metaEndIdx].trim() !== "" && !/^#{1,6}\s+/.test(lines[metaEndIdx])) {
     metaEndIdx += 1;
   }
-  const metaJoined = lines.slice(metaIdx, metaEndIdx).join(" ");
-  let match: RegExpExecArray | null;
-  while ((match = tokenRe.exec(metaJoined)) !== null) {
-    existingTokens.push({ key: match[1], value: match[2] });
+  const pending = new Map(Object.entries(updates.set ?? {}));
+  const repeated = new Map<string, string[]>();
+  if (updates.tags) repeated.set("tag", updates.tags.map(t => t.trim()).filter(Boolean));
+  if (updates.refs) repeated.set("ref", updates.refs.map(t => t.trim()).filter(Boolean));
+  const patched: string[] = [];
+  for (const line of lines.slice(metaIdx, metaEndIdx)) {
+    const next = line.replace(/@([A-Za-z0-9_-]+)\(([^)]*)\)/g, (token, key: string) => {
+      if (!pending.has(key) && !repeated.has(key)) return token;
+      const value = repeated.get(key)?.shift() ?? pending.get(key);
+      pending.delete(key);
+      return value ? "@" + key + "(" + value + ")" : "";
+    });
+    if (next.trim()) patched.push(next === line ? line : next.trimEnd());
   }
-
-  const nextTokens: Array<{ key: string; value: string }> = [];
-  const appliedKeys = new Set<string>();
-  const setMap = updates.set ?? {};
-
-  for (const tok of existingTokens) {
-    if (tok.key === "tag" && updates.tags !== undefined) continue;
-    if (tok.key === "ref" && updates.refs !== undefined) continue;
-    if (Object.prototype.hasOwnProperty.call(setMap, tok.key)) {
-      const nextVal = setMap[tok.key];
-      appliedKeys.add(tok.key);
-      if (nextVal !== undefined && nextVal !== "") {
-        nextTokens.push({ key: tok.key, value: nextVal });
-      }
-      continue;
-    }
-    nextTokens.push(tok);
+  const extras: string[] = [];
+  for (const [key, value] of pending) {
+    if (value && SINGLE_VALUE_KEYS.has(key)) extras.push("@" + key + "(" + value + ")");
   }
-
-  for (const [key, val] of Object.entries(setMap)) {
-    if (!appliedKeys.has(key) && val !== undefined && val !== "" && SINGLE_VALUE_KEYS.has(key)) {
-      nextTokens.push({ key, value: val });
-    }
+  for (const [key, values] of repeated) {
+    for (const value of values) extras.push("@" + key + "(" + value + ")");
   }
-
-  if (updates.tags !== undefined) {
-    for (const tag of updates.tags) {
-      const cleaned = tag.trim();
-      if (cleaned) nextTokens.push({ key: "tag", value: cleaned });
-    }
-  }
-  if (updates.refs !== undefined) {
-    for (const ref of updates.refs) {
-      const cleaned = ref.trim();
-      if (cleaned) nextTokens.push({ key: "ref", value: cleaned });
-    }
-  }
-
-  const newMetaLine = nextTokens.map((t) => `@${t.key}(${t.value})`).join(" ");
-  const hasTrailingEmpty = recordRaw.endsWith("\r\n") || recordRaw.endsWith("\n");
-  lines.splice(metaIdx, metaEndIdx - metaIdx, newMetaLine);
-  let rebuilt = lines.join(le);
-  if (hasTrailingEmpty && !rebuilt.endsWith(le)) rebuilt += le;
-  return rebuilt;
+  if (extras.length) patched[patched.length - 1] += " " + extras.join(" ");
+  lines.splice(metaIdx, metaEndIdx - metaIdx, ...patched);
+  return lines.join(le);
 }
 
 /**
@@ -199,17 +184,13 @@ function upsertH3Section(
   const trailingNewline = recordRaw.endsWith("\n");
   if (trailingNewline && lines[lines.length - 1] === "") lines.pop();
 
-  let inFence = false;
+  const topLevel = computeTopLevelMask(lines.map(text => ({ text })));
   let foundIdx = -1;
   let endIdx = lines.length;
 
   for (let i = 1; i < lines.length; i += 1) {
     const line = lines[i];
-    if (/^\s{0,3}(?:`{3,}|~{3,})/.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
+    if (!topLevel[i]) continue;
 
     const h3Match = /^###\s+(.*?)\s*$/.exec(line);
     if (h3Match) {
@@ -230,20 +211,8 @@ function upsertH3Section(
     lines.splice(foundIdx, endIdx - foundIdx, ...replacementLines);
   } else {
     // Insert before ### 回顧歷史 if present, else at end of record block.
-    let historyIdx = -1;
-    inFence = false;
-    if (sectionName !== "回顧歷史") {
-      for (let i = 1; i < lines.length; i += 1) {
-        if (/^\s{0,3}(?:`{3,}|~{3,})/.test(lines[i])) {
-          inFence = !inFence;
-          continue;
-        }
-        if (!inFence && /^###\s+回顧歷史\s*$/.test(lines[i])) {
-          historyIdx = i;
-          break;
-        }
-      }
-    }
+    const historyIdx = sectionName === "回顧歷史" ? -1
+      : lines.findIndex((line, i) => topLevel[i] && /^###\s+回顧歷史\s*$/.test(line));
     if (historyIdx !== -1) {
       lines.splice(historyIdx, 0, ...replacementLines);
     } else {
@@ -269,15 +238,11 @@ function appendLineToH3List(
   const hadDoubleTrailing = recordRaw.endsWith("\n\n") || recordRaw.endsWith("\r\n\r\n");
   if (trailingNewline && lines[lines.length - 1] === "") lines.pop();
 
-  let inFence = false;
+  const topLevel = computeTopLevelMask(lines.map(text => ({ text })));
   let foundIdx = -1;
   let endIdx = lines.length;
   for (let i = 1; i < lines.length; i += 1) {
-    if (/^\s{0,3}(?:`{3,}|~{3,})/.test(lines[i])) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
+    if (!topLevel[i]) continue;
     const h3 = /^###\s+(.*?)\s*$/.exec(lines[i]);
     if (h3) {
       if (foundIdx !== -1) {
@@ -325,13 +290,10 @@ function updateFreeBody(recordRaw: string, newFreeBody: string, le: LineEnding):
   }
 
   let firstH3 = lines.length;
-  let inFence = false;
+  const topLevel = computeTopLevelMask(lines.map(text => ({ text })));
   for (let i = metaEndIdx; i < lines.length; i += 1) {
-    if (/^\s{0,3}(?:`{3,}|~{3,})/.test(lines[i])) {
-      inFence = !inFence;
-      continue;
-    }
-    if (!inFence && /^###\s+/.test(lines[i])) {
+    if (!topLevel[i]) continue;
+    if (/^###\s+/.test(lines[i])) {
       firstH3 = i;
       break;
     }
@@ -379,7 +341,7 @@ function patchBinaryPredictionMetadataLine(line: string, pred: BinaryPrediction)
     line = `${trimmed}${trimmed ? " " : ""}@${key}(${value})`;
   };
   replaceToken("confidence", pred.confidence !== undefined ? String(pred.confidence) : undefined);
-  replaceToken("deadline", pred.deadline);
+  replaceToken("deadline", pred.deadline || undefined);
   return line.trim();
 }
 
@@ -491,10 +453,27 @@ export interface CreateRecordInput {
   prediction?: BinaryPrediction;
 }
 
+function unsafeToken(value: string | undefined): boolean {
+  return value !== undefined && /[)\r\n]/.test(value);
+}
+
+function validateRecordFields(input: UpdateRecordPatch): string | undefined {
+  if (input.title !== undefined && (!input.title.trim() || /[\r\n]/.test(input.title))) return "標題須為非空白單行文字";
+  if (input.tags?.some(unsafeToken) || input.refs?.some(unsafeToken) ||
+      [input.interval, input.reviewDate, input.startDate, input.endDate].some(unsafeToken)) {
+    return "中繼資料不可包含右括號或換行";
+  }
+  const { confidence, deadline } = input.prediction ?? {};
+  if (confidence !== undefined && (!Number.isInteger(confidence) || confidence < 0 || confidence > 100)) return "信心值須為 0–100 整數";
+  if (deadline && (!isValidLocalDate(deadline) || unsafeToken(deadline))) return "二元預測截止日無效";
+}
+
 export function buildCreateRecordCommand(doc: ParsedDocument, input: CreateRecordInput, now: Date = new Date()): CommandResult {
   if (doc.kind !== "journal") {
     return { ok: false, error: "目前文件尚未建立日誌標頭或版本不支援" };
   }
+  const error = validateRecordFields(input);
+  if (error) return { ok: false, error };
   const title = input.title.trim();
   if (!title) return { ok: false, error: "標題不得為空" };
 
@@ -502,7 +481,7 @@ export function buildCreateRecordCommand(doc: ParsedDocument, input: CreateRecor
   if (!VALID_ID_PATTERN.test(id)) {
     return { ok: false, error: `ID「${id}」包含無效字元` };
   }
-  if (doc.recordsById.has(id)) {
+  if (doc.records.some(record => record.id === id)) {
     return { ok: false, error: `ID「${id}」已存在` };
   }
 
@@ -559,7 +538,7 @@ export function buildCreateRecordCommand(doc: ParsedDocument, input: CreateRecor
     formatEventBlock(today, evId, "create", `建立${input.type}「${title}」`, [], le, nowIso(now)),
   );
 
-  return appendRecordAtEof(doc, parts.join(le), `建立 ${title}`, id);
+  return appendRecordAtEof(doc, parts.join(le).replace(/\r\n?|\n/g, le), `建立 ${title}`, id);
 }
 
 export interface UpdateRecordPatch {
@@ -581,6 +560,8 @@ export function buildUpdateRecordCommand(doc: ParsedDocument, recordId: string, 
   const record = found.record;
   const le = doc.lineEnding;
 
+  const error = validateRecordFields(patch);
+  if (error) return { ok: false, error };
   if (patch.interval && !parseInterval(patch.interval)) {
     return { ok: false, error: "週期請填正整數與 d、w、m 或 y" };
   }
@@ -611,7 +592,7 @@ export function buildUpdateRecordCommand(doc: ParsedDocument, recordId: string, 
     },
   });
 
-  if (patch.freeBody !== undefined) {
+  if (patch.freeBody !== undefined && patch.freeBody.trim() !== record.freeBody.trim()) {
     updated = updateFreeBody(updated, patch.freeBody, le);
   }
   if (patch.sections) {
@@ -663,9 +644,8 @@ export function buildSubmitDecisionCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "decision") return { ok: false, error: "此操作僅適用於決策紀錄" };
-  if (hasEventId(record, options.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: options.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, options.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "draft") {
     return { ok: false, error: `非法狀態轉移：${record.status} → pending（僅 draft 可提交）` };
   }
@@ -734,9 +714,8 @@ export function buildCompleteDecisionReviewCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "decision") return { ok: false, error: "此操作僅適用於決策紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "pending") {
     return { ok: false, error: `非法狀態轉移：${record.status} → reviewed（僅 pending 可完成回顧）` };
   }
@@ -788,9 +767,8 @@ export function buildReopenDecisionCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "decision") return { ok: false, error: "此操作僅適用於決策紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "reviewed") {
     return { ok: false, error: `非法狀態轉移：${record.status} → pending（僅 reviewed 可重開）` };
   }
@@ -839,9 +817,8 @@ export function buildCancelDecisionCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "decision") return { ok: false, error: "此操作僅適用於決策紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "draft" && record.status !== "pending") {
     return { ok: false, error: `非法狀態轉移：${record.status} → cancelled` };
   }
@@ -871,9 +848,8 @@ export function buildStartExperimentCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "此操作僅適用於實驗紀錄" };
-  if (hasEventId(record, options.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: options.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, options.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "planned") {
     return { ok: false, error: `非法狀態轉移：${record.status} → running（僅 planned 可開始）` };
   }
@@ -915,9 +891,8 @@ export function buildPauseExperimentCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "此操作僅適用於實驗紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "running") {
     return { ok: false, error: `非法狀態轉移：${record.status} → paused` };
   }
@@ -946,9 +921,8 @@ export function buildResumeExperimentCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "此操作僅適用於實驗紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "paused") {
     return { ok: false, error: `非法狀態轉移：${record.status} → running（僅 paused 可恢復）` };
   }
@@ -988,9 +962,8 @@ export function buildExperimentStageReviewCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "此操作僅適用於實驗紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "running" && record.status !== "paused") {
     return { ok: false, error: `狀態 ${record.status} 無法進行階段回顧` };
   }
@@ -1041,6 +1014,7 @@ export function buildAddObservationCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "觀察僅適用於實驗紀錄" };
+  if ([input.group, input.metric, input.unit].some(unsafeToken) || /[\r\n]/.test(input.note)) return { ok: false, error: "觀察欄位格式無效" };
   if (!isValidLocalDate(input.observedAt)) return { ok: false, error: `觀察日期無效：${input.observedAt}` };
 
   const obsId = input.obsId?.trim() || `o-${generateUuid()}`;
@@ -1093,37 +1067,35 @@ export function buildCorrectObservationCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "此操作僅適用於實驗紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複更正已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   const obs = record.observations.find((o) => o.id === input.obsId);
   if (!obs) return { ok: false, error: `找不到觀察 ID「${input.obsId}」` };
   if (!input.reason.trim()) return { ok: false, error: "更正觀察必須填寫理由" };
 
-  if (input.newValue !== undefined) {
-    if (!Number.isFinite(input.newValue)) return { ok: false, error: "觀察數值必須為有限數" };
-    if (obs.metric) {
-      const def = record.metricDefs.get(obs.metric);
-      const expectedUnit = def?.unit ?? obs.unit;
-      if (expectedUnit && input.newUnit && input.newUnit !== expectedUnit) {
-        return { ok: false, error: `指標 ${obs.metric} 單位不一致：預期 ${expectedUnit}，實際 ${input.newUnit}` };
-      }
-    }
+  if (input.newValue !== undefined && !Number.isFinite(input.newValue)) return { ok: false, error: "觀察數值必須為有限數" };
+  if (unsafeToken(input.newUnit) || /[\r\n]/.test(input.newNote ?? "")) return { ok: false, error: "觀察欄位格式無效" };
+  const unit = input.newUnit?.trim();
+  if (obs.metric && unit !== undefined) {
+    const expected = record.metricDefs.get(obs.metric)?.unit ?? obs.unit
+      ?? record.observations.find(other => other.metric === obs.metric && other.unit)?.unit;
+    if (expected && unit !== expected) return { ok: false, error: "指標單位不一致" };
   }
 
-  const parts = [`- ${obs.observedAt}`, `@obs(${obs.id})`];
-  if (obs.group) parts.push(`@group(${obs.group})`);
-  if (obs.metric) parts.push(`@metric(${obs.metric})`);
-  const val = input.newValue !== undefined ? input.newValue : obs.value;
-  if (val !== undefined) parts.push(`@value(${val})`);
-  const unit = input.newUnit ?? obs.unit;
-  if (unit) parts.push(`@unit(${unit})`);
-  const note = input.newNote !== undefined ? input.newNote.trim() : obs.note;
-  if (note) parts.push(note);
-  const replacementLine = parts.join(" ");
-
+  const val = input.newValue ?? obs.value;
+  const start = obs.range.startOffset - record.range.startOffset;
+  const noteStart = obs.note ? obs.rawLine.lastIndexOf(obs.note) : obs.rawLine.length;
+  let metadata = obs.rawLine.slice(0, noteStart).trimEnd();
+  for (const [key, value] of [["value", input.newValue], ["unit", unit]] as const) {
+    if (value === undefined) continue;
+    const token = new RegExp("@" + key + "\\([^)]*\\)");
+    const next = value === "" ? "" : "@" + key + "(" + value + ")";
+    metadata = token.test(metadata) ? metadata.replace(token, () => next) : metadata + " " + next;
+  }
+  const note = input.newNote?.trim() ?? obs.note;
+  const replacementLine = metadata + (note ? " " + note : "");
   const le = doc.lineEnding;
-  let updated = record.rawText.replace(obs.rawLine, replacementLine);
+  let updated = record.rawText.slice(0, start) + replacementLine + record.rawText.slice(start + obs.rawLine.length);
   const now = input.now ?? new Date();
   const today = getLocalToday(now);
   const evId = makeEventId(input.eventId);
@@ -1165,9 +1137,8 @@ export function buildCompleteExperimentCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "此操作僅適用於實驗紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "running") {
     return { ok: false, error: `非法狀態轉移：${record.status} → completed（僅 running 可結案）` };
   }
@@ -1223,9 +1194,8 @@ export function buildAbandonExperimentCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "experiment") return { ok: false, error: "此操作僅適用於實驗紀錄" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status === "completed" || record.status === "abandoned") {
     return { ok: false, error: `非法狀態轉移：${record.status} → abandoned` };
   }
@@ -1263,9 +1233,9 @@ export function buildSnoozeCommand(
   const found = getRecordOrFail(doc, recordId);
   if (!found.ok) return found;
   const record = found.record;
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
+  if (record.archivedDate || !isQueueCandidateTypeAndStatus(record)) return { ok: false, error: "僅可調整未封存的待回顧紀錄" };
   if (!record.reviewDate) return { ok: false, error: "此紀錄尚未設定回顧日 (@review)" };
 
   const currentEffective = record.snoozeDate && compareDates(record.snoozeDate, record.reviewDate) > 0
@@ -1301,9 +1271,9 @@ export function buildRescheduleCommand(
   const found = getRecordOrFail(doc, recordId);
   if (!found.ok) return found;
   const record = found.record;
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
+  if (record.archivedDate || !isQueueCandidateTypeAndStatus(record)) return { ok: false, error: "僅可調整未封存的待回顧紀錄" };
   if (!isValidLocalDate(input.newReviewDate)) return { ok: false, error: `無效的改期日期：${input.newReviewDate}` };
 
   const now = input.now ?? new Date();
@@ -1341,9 +1311,8 @@ export function buildCompleteReviewCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "review") return { ok: false, error: "此操作僅適用於一般回顧項目" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "active") {
     return { ok: false, error: `非法狀態轉移：${record.status}（僅 active 可完成）` };
   }
@@ -1402,9 +1371,8 @@ export function buildSkipReviewCommand(
   if (!found.ok) return found;
   const record = found.record;
   if (record.type !== "review") return { ok: false, error: "僅定期一般回顧支援跳過" };
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.status !== "active") return { ok: false, error: `狀態 ${record.status} 無法跳過` };
   if (!record.interval) return { ok: false, error: "單次回顧項目不可跳過" };
   if (!record.reviewDate) return { ok: false, error: "此項目尚未設定回顧日 (@review)" };
@@ -1456,9 +1424,8 @@ export function buildExtractKnowledgeCommand(
   if (/[\r\n]/.test(code)) return { ok: false, error: "知識代碼不可包含換行" };
   if (!isValidLocalDate(input.today)) return { ok: false, error: `無效的提煉日期：${input.today}` };
 
-  if (hasEventId(record, input.eventId)) {
-    return { ok: true, noop: true, edit: { startOffset: record.range.startOffset, endOffset: record.range.endOffset, expectedSlice: record.rawText, replacement: record.rawText, description: "重複操作已略過", recordId, eventId: input.eventId } };
-  }
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   const existing = record.events.find(
     (ev) => ev.action === "extract" && (ev.fields.knowledge ?? "").trim() === code,
   );
@@ -1488,6 +1455,8 @@ export function buildCancelReviewCommand(
   const found = getRecordOrFail(doc, recordId);
   if (!found.ok) return found;
   const record = found.record;
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.type !== "review") return { ok: false, error: "此操作僅適用於一般回顧項目" };
   if (record.status !== "active") return { ok: false, error: `非法狀態轉移：${record.status} → cancelled` };
   const now = input.now ?? new Date();
@@ -1511,6 +1480,8 @@ export function buildReopenReviewCommand(
   const found = getRecordOrFail(doc, recordId);
   if (!found.ok) return found;
   const record = found.record;
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.type !== "review") return { ok: false, error: "此操作僅適用於一般回顧項目" };
   if (record.status === "active") return { ok: false, error: "此回顧已是 active 狀態" };
   if (input.newReviewDate && !isValidLocalDate(input.newReviewDate)) {
@@ -1544,6 +1515,8 @@ export function buildArchiveRecordCommand(
   const found = getRecordOrFail(doc, recordId);
   if (!found.ok) return found;
   const record = found.record;
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (record.archivedDate) return { ok: false, error: "紀錄已封存" };
   const now = input.now ?? new Date();
   const evId = makeEventId(input.eventId);
@@ -1566,6 +1539,8 @@ export function buildRestoreRecordCommand(
   const found = getRecordOrFail(doc, recordId);
   if (!found.ok) return found;
   const record = found.record;
+  const duplicate = duplicateEvent(doc, record, input.eventId);
+  if (duplicate) return duplicate;
   if (!record.archivedDate) return { ok: false, error: "紀錄尚未封存" };
   const now = input.now ?? new Date();
   const evId = makeEventId(input.eventId);
@@ -1583,8 +1558,10 @@ export function buildRestoreRecordCommand(
 // ---------- Fill missing IDs & Carry-over paste ----------
 
 export function buildFillMissingIdCommand(doc: ParsedDocument, parseKey: string): CommandResult {
+  if (doc.kind !== "journal") return { ok: false, error: "不支援的日誌版本" };
   const record = doc.records.find((r) => r.parseKey === parseKey);
   if (!record) return { ok: false, error: "找不到目標紀錄" };
+  if (record.diagnostics.some(d => d.code === "truncated-metadata")) return { ok: false, error: "請先修復中繼資料" };
   if (record.hasExplicitId) return { ok: false, error: "此紀錄已具有 ID" };
   const newId = `${record.type[0]}-${generateUuid()}`;
   const updated = updateMetadataInRecordBlock(record.rawText, doc.lineEnding, { set: { id: newId } });

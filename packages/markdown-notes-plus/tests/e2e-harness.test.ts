@@ -1,3 +1,5 @@
+import { streamContextUpdates } from "../../../scripts/android-relay-contract.ts";
+import { AndroidCompatibleComponentRelay } from "../src/standardnotes/AndroidCompatibleEditorKit.ts";
 import { runCommand } from "./helpers/process.ts";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -954,4 +956,9 @@ test("headless runner rejects a self-colliding Appium port before Android work",
   assertEquals(output.includes("Vite PORT (5173) and APPIUM_PORT (5173) must be distinct"), true, output);
   assertEquals(output.includes("Checking required ports"), false, output);
   assertEquals(output.includes("Checking Android Device"), false, output);
+});
+
+test("Android context subscription survives the first reply until deinit", () => {
+  const updates = streamContextUpdates(targetWindow => new AndroidCompatibleComponentRelay({ targetWindow }));
+  if (updates.join(",") !== "a,b") throw Error("Unexpected Android context updates: " + updates.join(","));
 });

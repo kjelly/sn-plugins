@@ -63,7 +63,7 @@ export class AndroidCompatibleComponentRelay {
   private readonly targetWindow: Window;
   private readonly onReady?: (data: Record<string, unknown>) => void;
   private readonly onThemesChange?: () => void;
-  private readonly callbacks = new Map<string, MessageCallback>();
+  private readonly callbacks = new Map<string, { callback: MessageCallback; stream: boolean }>();
   private readonly queued: Array<{ action: string; data: unknown; callback?: MessageCallback }> = [];
   private readonly handledEvents = new WeakSet<MessageEvent>();
   private readonly activeThemeUrls: string[] = [];
@@ -109,10 +109,10 @@ export class AndroidCompatibleComponentRelay {
 
     const messageId = message.original?.messageId;
     if (!messageId) return;
-    const callback = this.callbacks.get(messageId);
-    if (!callback) return;
-    this.callbacks.delete(messageId);
-    callback(message.data);
+    const subscription = this.callbacks.get(messageId);
+    if (!subscription) return;
+    if (!subscription.stream) this.callbacks.delete(messageId);
+    subscription.callback(message.data);
   }
 
   private flushQueue(): void {
@@ -133,7 +133,7 @@ export class AndroidCompatibleComponentRelay {
       sessionKey: this.sessionKey,
       api: COMPONENT_API,
     };
-    if (callback && message.messageId) this.callbacks.set(message.messageId, callback);
+    if (callback && message.messageId) this.callbacks.set(message.messageId, { callback, stream: action === ACTIONS.streamContextItem });
 
     this.targetWindow.parent.postMessage(message, "*");
   }

@@ -48,3 +48,17 @@ test("carry-over paste skips identical blocks, flags conflicts, and accepts new 
   expect(mixedPreview.conflictCount).toBe(1);
   expect(mixedPreview.addCount).toBe(1);
 });
+
+test("CSV formulas cannot hide behind whitespace", () => {
+  expect(escapeCsvCell("   =A1")).toBe("'   =A1");
+  expect(escapeCsvCell("\n+1")).toContain("'\n+1");
+});
+
+test("carry-over checks all target IDs, version, and existing references", () => {
+  const target = parseJournalDocument(ISSUE_36_SAMPLE);
+  const block = "## Lesson\n@type(insight) @id(i) @status(active) @ref(d-01)";
+  expect(previewCarryOverPaste(target, block).items[0].reason).not.toContain("未隨附");
+  const duplicated = parseJournalDocument(ISSUE_36_SAMPLE + "\n\n" + block + "\n\n" + block);
+  expect(previewCarryOverPaste(duplicated, block).conflictCount).toBe(1);
+  expect(previewCarryOverPaste(target, "# J\n\n@journal(2) @year(2031)\n\n" + block).conflictCount).toBe(1);
+});

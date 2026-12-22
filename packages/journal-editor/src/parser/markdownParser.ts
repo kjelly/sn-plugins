@@ -89,10 +89,9 @@ function splitLinesWithOffsets(text: string): LineInfo[] {
 }
 
 function makeRange(lines: LineInfo[], startIdx: number, endIdxExclusive: number): TextRange {
-  const safeStart = Math.max(0, Math.min(startIdx, Math.max(0, lines.length - 1)));
   if (lines.length === 0 || endIdxExclusive <= startIdx) {
-    const startOffset = lines[safeStart]?.startOffset ?? 0;
-    const startLine = lines[safeStart]?.lineNumber ?? 1;
+    const startOffset = lines[startIdx]?.startOffset ?? lines[lines.length - 1]?.endOffset ?? 0;
+    const startLine = startIdx + 1;
     return { startOffset, endOffset: startOffset, startLine, endLine: startLine };
   }
   const first = lines[startIdx];
@@ -115,20 +114,15 @@ function isHtmlBlockStart(line: string): boolean {
   return false;
 }
 
-function isHtmlBlockEnd(line: string): boolean {
-  return /-->|<\/(?:pre|script|style|textarea|div|table|section|article|header|footer|blockquote|ul|ol|p|details|summary|h[1-6])>/i.test(line);
-}
-
 /**
  * Classifies each line as belonging to top-level prose (not inside fenced code,
  * indented code, HTML block, blockquote, or list item).
  */
-function computeTopLevelMask(lines: LineInfo[]): boolean[] {
+export function computeTopLevelMask(lines: { text: string }[], includeLists = false): boolean[] {
   const topLevel = new Array<boolean>(lines.length).fill(false);
   let fenceChar: string | null = null;
   let fenceLen = 0;
-  let inHtmlBlock = false;
-  let htmlSingleLineComment = false;
+  let htmlEnd: RegExp | undefined;
   let previousBlank = true;
   let inList = false;
 
@@ -146,19 +140,9 @@ function computeTopLevelMask(lines: LineInfo[]): boolean[] {
       continue;
     }
 
-    if (inHtmlBlock) {
-      if (htmlSingleLineComment ? trimmed.includes("-->") : isHtmlBlockEnd(text)) {
-        inHtmlBlock = false;
-        htmlSingleLineComment = false;
-      }
-      if (trimmed === "") {
-        // CommonMark type 6/7 HTML blocks terminate on blank line.
-        inHtmlBlock = false;
-        htmlSingleLineComment = false;
-        previousBlank = true;
-      } else {
-        previousBlank = false;
-      }
+    if (htmlEnd) {
+      if (htmlEnd.test(text)) htmlEnd = undefined;
+      previousBlank = trimmed === "";
       continue;
     }
 
@@ -190,13 +174,10 @@ function computeTopLevelMask(lines: LineInfo[]): boolean[] {
 
     // HTML block
     if (isHtmlBlockStart(text) && !/^https?:/.test(trimmed)) {
-      if (trimmed.startsWith("<!--") && !trimmed.includes("-->")) {
-        inHtmlBlock = true;
-        htmlSingleLineComment = true;
-      } else if (!isHtmlBlockEnd(text) && !/\/>\s*$/.test(trimmed)) {
-        inHtmlBlock = true;
-        htmlSingleLineComment = false;
-      }
+      const rawTag = /^<(pre|script|style|textarea)(?:\s|>)/i.exec(trimmed);
+      htmlEnd = trimmed.startsWith("<!--") ? /-->/
+        : rawTag ? new RegExp("</" + rawTag[1] + ">", "i") : /^\s*$/;
+      if (htmlEnd.test(text)) htmlEnd = undefined;
       previousBlank = false;
       inList = false;
       continue;
@@ -204,12 +185,13 @@ function computeTopLevelMask(lines: LineInfo[]): boolean[] {
 
     // List item at column 0..3
     if (/^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(text)) {
+      topLevel[i] = includeLists;
       inList = true;
       previousBlank = false;
       continue;
     }
 
-    if (inList && !previousBlank) {
+    if (inList && !previousBlank && !/^ {0,3}#{1,6}(?:\s|$)/.test(text)) {
       continue;
     }
 
@@ -447,9 +429,9 @@ function parseMetricDefinitions(body: string): Map<string, MetricDefinition> {
   return defs;
 }
 
-function parseBinaryPrediction(section: ParsedH3Section | undefined, recordId: string, diagnostics: Diagnostic[]): BinaryPrediction | undefined {
+function parseBinaryPrediction(source: LineInfo[], section: ParsedH3Section | undefined, recordId: string, diagnostics: Diagnostic[]): BinaryPrediction | undefined {
   if (!section) return undefined;
-  const rawLines = section.body.split(/\r?\n/);
+  const rawLines = source.slice(section.headingRange.startLine, section.bodyRange.endLine).map(line => line.text);
   let firstNonEmpty = -1;
   for (let i = 0; i < rawLines.length; i += 1) {
     if (rawLines[i].trim() !== "") {
@@ -468,7 +450,7 @@ function parseBinaryPrediction(section: ParsedH3Section | undefined, recordId: s
   let bodyStartIdx = firstNonEmpty;
 
   if (firstLine.startsWith("@")) {
-    const parsed = parseMetadataLine(firstLine, firstLineNum, section.bodyRange.startOffset, recordId);
+    const parsed = parseMetadataLine(firstLine, firstLineNum, source[firstLineNum - 1].startOffset + rawLines[firstNonEmpty].indexOf(firstLine), recordId);
     diagnostics.push(...parsed.diagnostics);
     const confTok = parsed.tokens.find((t) => t.key === "confidence");
     const dlTok = parsed.tokens.find((t) => t.key === "deadline");
@@ -552,14 +534,10 @@ function parseObservationsSection(
     if (def.unit) inferredUnits.set(metric, def.unit);
   }
 
-  let inFence = false;
+  const allowed = computeTopLevelMask(lines.slice(startIdx, endIdx), true);
   for (let i = startIdx; i < endIdx; i += 1) {
     const line = lines[i];
-    if (/^\s{0,3}(?:`{3,}|~{3,})/.test(line.text)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
+    if (!allowed[i - startIdx]) continue;
     const match = /^-\s+(\S+)\s+(.*)$/.exec(line.text);
     if (!match) continue;
     const dateRaw = match[1];
@@ -669,19 +647,10 @@ function parseEventsSection(
 ): ParsedEvent[] {
   const events: ParsedEvent[] = [];
   let i = startIdx;
-  let inFence = false;
+  const allowed = computeTopLevelMask(lines.slice(startIdx, endIdx), true);
   while (i < endIdx) {
     const line = lines[i];
-    if (/^\s{0,3}(?:`{3,}|~{3,})/.test(line.text)) {
-      inFence = !inFence;
-      i += 1;
-      continue;
-    }
-    if (inFence) {
-      i += 1;
-      continue;
-    }
-
+    if (!allowed[i - startIdx]) { i += 1; continue; }
     const match = /^-\s+(\S+)\s+(.*)$/.exec(line.text);
     if (!match) {
       i += 1;
@@ -699,18 +668,33 @@ function parseEventsSection(
     }
 
     diagnostics.push(...parsed.diagnostics);
+    if (!isValidLocalDate(dateRaw) || !VALID_ID_PATTERN.test(eventTok.value.trim())) {
+      diagnostics.push({
+        code: !isValidLocalDate(dateRaw) ? "invalid-date" : "invalid-id",
+        severity: "error", message: "事件日期或 ID 無效", line: line.lineNumber, recordId, blocking: true,
+      });
+      i += 1;
+      continue;
+    }
     const actionTok = parsed.tokens.find((t) => t.key === "action");
     const atTok = parsed.tokens.find((t) => t.key === "at");
 
     const details: string[] = [];
     const fields: Record<string, string> = {};
+    let field: string | undefined;
     let j = i + 1;
     while (j < endIdx) {
       const nextText = lines[j].text;
-      if (/^(?: {2,}|\t)\S/.test(nextText)) {
+      if (field && nextText.startsWith("    ")) {
+        const continuation = nextText.slice(4);
+        fields[field] += "\n" + continuation;
+        details[details.length - 1] += "\n" + continuation;
+        j += 1;
+      } else if (/^(?: {2,}|\t)\S/.test(nextText)) {
         const trimmed = nextText.trim();
         details.push(trimmed);
         const kv = /^([A-Za-z0-9_.-]+)\s*[:=]\s*(.*)$/.exec(trimmed);
+        field = kv?.[1];
         if (kv) {
           fields[kv[1]] = kv[2].trim();
         }
@@ -1105,7 +1089,7 @@ export function parseJournalDocument(rawText: string): ParsedDocument {
     const metricDefs = metricSection ? parseMetricDefinitions(metricSection.body) : new Map<string, MetricDefinition>();
 
     const prediction = recordType === "decision"
-      ? parseBinaryPrediction(sections.get("二元預測"), recordId, recDiagnostics)
+      ? parseBinaryPrediction(lines, sections.get("二元預測"), recordId, recDiagnostics)
       : undefined;
 
     const observations = recordType === "experiment" && obsSlice

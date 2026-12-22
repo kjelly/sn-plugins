@@ -1,3 +1,5 @@
+import { streamContextUpdates } from "../../../scripts/android-relay-contract.ts";
+import { AndroidCompatibleComponentRelay } from "../src/standardnotes/AndroidCompatibleEditorKit.ts";
 import { expect, test } from "bun:test";
 import { JournalDocumentStore } from "../src/document/JournalDocumentStore.ts";
 import { JournalHostBridge, type EditorKitFactory, type HostNote } from "../src/standardnotes/JournalHostBridge.ts";
@@ -105,6 +107,10 @@ test("host bridge: remote update while dirty triggers conflict and stops auto-ov
   const remoteText = ISSUE_36_SAMPLE + "\n## 遠端更新\n\nremote.\n";
   await host.deliver({ uuid: "j-1", content: { text: remoteText } });
   expect(store.getSnapshot().pendingRemote).toBe(remoteText);
+  expect(bridge.getState().saveStatus).toBe("idle");
+  expect(store.getSnapshot().canUndo).toBe(false);
+  expect(store.undo()).toBe(false);
+  expect(store.applyFullText(store.getSnapshot(), "override").ok).toBe(false);
   host.flushTimers();
   expect(host.saved.length).toBe(0);
 
@@ -174,4 +180,34 @@ test("host bridge: note switch flushes the old note's pending save and never lea
   expect(store.getSnapshot().dirty).toBe(false);
 
   bridge.dispose();
+});
+
+test("echo clears dirty, conflicts freeze redo and locking cancels the pending status", async () => {
+  const store = new JournalDocumentStore();
+  const host = createFakeHost();
+  const bridge = new JournalHostBridge(store, host.factory, () => undefined, host.scheduler);
+  bridge.start();
+  await host.deliver({ uuid: "a", content: { text: "one" } });
+  store.applyFullText(store.getSnapshot(), "two");
+  bridge.scheduleSave("two");
+  host.toggleLock(true);
+  expect(bridge.getState().saveStatus).toBe("idle");
+  host.toggleLock(false);
+  await host.deliver({ uuid: "a", content: { text: "two" } });
+  expect(store.getSnapshot().dirty).toBe(false);
+  expect(store.receiveRemote("three")).toBe("accepted");
+  store.applyFullText(store.getSnapshot(), "four");
+  expect(store.undo()).toBe(true);
+  expect(store.getSnapshot().canRedo).toBe(true);
+  expect(store.receiveRemote("five")).toBe("conflict");
+  expect(store.redo()).toBe(false);
+  expect(store.getSnapshot().canRedo).toBe(false);
+  host.flushTimers();
+  expect(host.saved).toHaveLength(0);
+  bridge.dispose();
+});
+
+test("Android context subscription survives the first reply until deinit", () => {
+  const updates = streamContextUpdates(targetWindow => new AndroidCompatibleComponentRelay({ targetWindow }));
+  if (updates.join(",") !== "a,b") throw Error("Unexpected Android context updates: " + updates.join(","));
 });

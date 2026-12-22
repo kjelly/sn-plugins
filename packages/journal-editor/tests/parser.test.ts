@@ -191,3 +191,12 @@ test("detects unit mismatch and non-finite numeric observation values", () => {
   expect(codes).toContain("unit-mismatch");
   expect(codes).toContain("invalid-number");
 });
+
+test("list boundaries, HTML comments and prediction diagnostics use physical source lines", () => {
+  const text = "# J\n\n@journal(1) @year(2030)\n\n<!--\n\n## fake\n@type(review) @id(fake)\n-->\n- list\n## real\n@type(decision) @id(d) @status(draft)\n\n### 二元預測\n\n@confidence(150)\n\n### 回顧歷史\n- 2030-02-30 @event(bad) @action(test)\n- 2030-02-01 @event(a b) @action(test)\n";
+  const doc = parseJournalDocument(text);
+  expect(doc.records.map(r => r.id)).toEqual(["d"]);
+  expect(doc.diagnostics.find(d => d.code === "invalid-confidence")?.line).toBe(16);
+  expect(doc.records[0].events).toHaveLength(0);
+  expect(doc.diagnostics.map(d => d.code)).toContain("invalid-id");
+});

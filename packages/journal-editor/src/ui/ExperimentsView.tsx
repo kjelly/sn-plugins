@@ -115,7 +115,7 @@ export function ExperimentsView({
   const [completeConclusion, setCompleteConclusion] = useState<ExperimentConclusion>("supported");
   const [completeText, setCompleteText] = useState("");
   const [abandonReason, setAbandonReason] = useState("");
-  const { conflict, shouldReset, clearDraft, commitSaved, commitAction, mainDirty, formProps } =
+  const { conflict, shouldReset, clearDraft, dropDirtyFields, commitSaved, commitAction, mainDirty, formProps } =
     useRecordFormDraft(selected, onDirtyChange);
 
   useEffect(() => {
@@ -124,6 +124,20 @@ export function ExperimentsView({
       return;
     }
     if (conflict || !shouldReset) return;
+    setObsDate(getLocalToday());
+    setObsGroup("");
+    setObsMetric("");
+    setObsValue("");
+    setObsUnit("");
+    setObsNote("");
+    setCorrectingObsId(null);
+    setCorrectVal("");
+    setCorrectReason("");
+    setStageNote("");
+    setStageNextDate("");
+    setPauseReason("");
+    setResumeDate("");
+    setAbandonReason("");
     setTitle(selected.title);
     setStartDate(selected.startDate ?? "");
     setEndDate(selected.endDate ?? "");
@@ -327,7 +341,7 @@ export function ExperimentsView({
                               <button
                                 type="button"
                                 className="je-btn je-btn-ghost"
-                                disabled={blocked}
+                                disabled={blocked || correctingObsId !== null}
                                 onClick={() => {
                                   setCorrectingObsId(obs.id);
                                   setCorrectVal(obs.value !== undefined ? String(obs.value) : "");
@@ -364,7 +378,7 @@ export function ExperimentsView({
                     >
                       確認更正
                     </button>
-                    <button type="button" className="je-btn je-btn-ghost" onClick={() => setCorrectingObsId(null)}>取消</button>
+                    <button type="button" className="je-btn je-btn-ghost" onClick={() => { setCorrectingObsId(null); dropDirtyFields(["correctVal", "correctReason"]); }}>取消</button>
                   </div>
                 )}
 
@@ -437,7 +451,7 @@ export function ExperimentsView({
                       disabled={actionsBlocked}
                       onClick={() => {
                         const newText = onPause(selected.id, pauseReason);
-                        if (newText !== null) commitAction(newText, ["pauseReason"]);
+                        if (newText !== null) commitAction(newText, ["pauseReason", "stageNote", "stageNextDate", "completeEndDate", "completeConclusion", "completeText"]);
                       }}
                     >
                       暫停實驗
@@ -462,7 +476,9 @@ export function ExperimentsView({
                     onClick={() => {
                       const newText = onComplete(selected.id, { endDate: completeEndDate, conclusion: completeConclusion, conclusionText: completeText, nextStep });
                       if (newText !== null) {
-                        commitAction(newText, ["completeEndDate", "completeConclusion", "completeText"]);
+                        setEndDate(completeEndDate);
+                        setConclusionText(completeText);
+                        commitAction(newText, ["completeEndDate", "completeConclusion", "completeText", "stageNote", "stageNextDate", "pauseReason", "abandonReason"]);
                       }
                     }}
                   >
@@ -502,7 +518,7 @@ export function ExperimentsView({
                       disabled={actionsBlocked}
                       onClick={() => {
                         const newText = onAbandon(selected.id, abandonReason);
-                        if (newText !== null) commitAction(newText, ["abandonReason"]);
+                        if (newText !== null) commitAction(newText, ["abandonReason", "resumeDate", "pauseReason", "stageNote", "stageNextDate", "completeEndDate", "completeConclusion", "completeText"]);
                       }}
                     >
                       中止

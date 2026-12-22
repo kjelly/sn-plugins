@@ -2,7 +2,6 @@ import {
   BACK_SELECTORS,
   NEW_NOTE_SELECTORS,
   NAVIGATION_MENU_SELECTORS,
-  AndroidElement,
   assertEditorSelectionVerified,
   assertPluginInstallationVerified,
   findFirstExistingElement,
@@ -200,15 +199,19 @@ export class StandardNotesApp {
     // Its underlying Notes list remains present in the WebView hierarchy, so
     // explicitly dismiss the overlay before locating the new-note action.
     await browser.executeScript("mobile: pressKey", [{ keycode: 4 }]);
-    await browser.pause(1000);
-    // Closing Preferences can reveal the navigation drawer on narrow screens.
-    const notes = await $('//*[@text="Notes"]');
-    if (await notes.isExisting() && await notes.isDisplayed()) await notes.click();
-    let backButton: AndroidElement | undefined = await findFirstExistingElement($, BACK_SELECTORS);
-    for (let attempt = 0; attempt < 4 && backButton; attempt += 1) {
-      await backButton.click();
-      await browser.pause(500);
-      backButton = await findFirstExistingElement($, BACK_SELECTORS);
+    // The drawer may appear after the overlay disappears. Wait for a visible
+    // destination instead of assuming the animation has ended after one second.
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      const notes = await $('//*[@text="Notes"]');
+      if (await notes.isExisting() && await notes.isDisplayed()) {
+        await notes.click();
+        break;
+      }
+      const menu = await findFirstExistingElement($, NAVIGATION_MENU_SELECTORS);
+      if (menu && await menu.isDisplayed()) break;
+      const back = await findFirstExistingElement($, BACK_SELECTORS);
+      if (back && await back.isDisplayed()) await back.click();
+      await browser.pause(400);
     }
     await this.ensureStandardNotesUiReady();
 

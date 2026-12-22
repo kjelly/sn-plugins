@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  applyMinimalEdit, buildCreateRecordCommand, buildArchiveRecordCommand, buildRestoreRecordCommand, buildFillMissingIdCommand, buildRescheduleCommand, buildCancelReviewCommand, buildReopenReviewCommand,
   buildAddObservationCommand,
   buildCompleteDecisionReviewCommand,
   buildCompleteExperimentCommand,
@@ -313,4 +314,67 @@ test("rejects stale revision, wrong noteUuid, locked store, and skipping one-tim
 
   store.setLocked(true);
   expect(store.applyCommand({ noteUuid: "n-a", revision: store.getSnapshot().revision }, edit).ok).toBe(false);
+});
+
+const header = "# Annual\n\n@journal(1) @year(2030)\n\n";
+const decision = "## Decide\n\n@type(decision) @id(d)\n@status(draft) @review(2030-04-12)\n\n";
+
+test("multiline snapshots keep following fields, list boundaries, and CRLF", () => {
+  const raw = (header + decision + "### 選擇\nA\n### 理由\nwhy\n- low\n- fast\n### 預期結果\nok\n### 二元預測\n\n@confidence(70) @deadline(2030-04-10)\n\nworks\n判定標準：yes\n").replace(/\n/g, "\r\n");
+  const cmd = buildSubmitDecisionCommand(parseJournalDocument(raw), "d", { eventId: "submit" });
+  if (!cmd.ok) throw Error(cmd.error);
+  const text = applyMinimalEdit(raw, cmd.edit);
+  expect(text).not.toMatch(/(?<!\r)\n/);
+  const event = parseJournalDocument(text).records[0].events[0];
+  expect(event.fields.rationale).toBe("why\n- low\n- fast");
+  expect(event.fields.confidence).toBe("70");
+  expect(event.fields.proposition).toBe("works");
+});
+
+test("reject invalid form values before patching and preserve multiline metadata", () => {
+  const doc = parseJournalDocument(header + decision + "### 理由\nold\n");
+  for (const patch of [{ title: " " }, { title: "a\n## b" }, { tags: ["Q1 (draft)"] }, { refs: ["x\ny"] }]) {
+    expect(buildUpdateRecordCommand(doc, "d", patch).ok).toBe(false);
+  }
+  const prediction = { proposition: "p", criteria: "c", bodyText: "" };
+  for (const value of [{ confidence: 150 }, { confidence: 70.5 }, { deadline: "2030-02-30" }]) {
+    expect(buildCreateRecordCommand(doc, { type: "decision", title: "D", prediction: { ...prediction, ...value } }).ok).toBe(false);
+  }
+  const cmd = buildUpdateRecordCommand(doc, "d", { sections: { 理由: "new" }, prediction: { ...prediction, deadline: "" } });
+  if (!cmd.ok) throw Error(cmd.error);
+  expect(cmd.edit.replacement).toStartWith(decision);
+  expect(cmd.edit.replacement).not.toContain("@deadline()");
+});
+
+test("correct only the observation range, preserving unknown tokens, dollar signs and fenced examples", () => {
+  const line = "- 2030-01-01 @obs(o) @metric(time) @value(1) @unit(ms) @source(x) old";
+  const raw = header + "## X\n@type(experiment) @id(e) @status(running)\n\n### 假設\n" + line +
+    "\n~~~~\n~~~\n### 觀察\n" + line + "\n~~~~\n### 觀察\n" + line + "\n";
+  const doc = parseJournalDocument(raw);
+  expect(doc.records[0].observations).toHaveLength(1);
+  const input = { obsId: "o", reason: "fix\n\n## new\n### other" };
+  expect(buildCorrectObservationCommand(doc, "e", { ...input, newUnit: "s" }).ok).toBe(false);
+  const cmd = buildCorrectObservationCommand(doc, "e", { ...input, newValue: 2, newNote: "$& $$50" });
+  if (!cmd.ok) throw Error(cmd.error);
+  const next = parseJournalDocument(applyMinimalEdit(raw, cmd.edit));
+  expect(next.records).toHaveLength(1);
+  expect(next.rawText).toContain("### 假設\n" + line);
+  expect(next.records[0].observations[0].rawLine).toEndWith("@value(2) @unit(ms) @source(x) $& $$50");
+  expect(next.records[0].events[0].fields.reason).toBe(input.reason);
+  expect(buildAddObservationCommand(doc, "e", { observedAt: "2030-01-01", group: "a)", note: "" }).ok).toBe(false);
+});
+
+test("reject duplicate IDs and unsupported repairs, deduplicate events across records", () => {
+  const raw = header + decision + "## R\n@type(review) @id(r) @status(active)\n";
+  expect(buildCreateRecordCommand(parseJournalDocument(raw + decision), { id: "d", type: "decision", title: "D" }).ok).toBe(false);
+  const unknown = parseJournalDocument(raw.replace("@journal(1)", "@journal(2)").replace("@id(d)", ""));
+  expect(buildFillMissingIdCommand(unknown, unknown.records[0]?.parseKey ?? "").ok).toBe(false);
+  const options = { eventId: "once", today: "2030-02-01" };
+  const archive = buildArchiveRecordCommand(parseJournalDocument(raw), "r", options);
+  if (!archive.ok) throw Error(archive.error);
+  const doc = parseJournalDocument(applyMinimalEdit(raw, archive.edit));
+  for (const action of [buildCancelReviewCommand, buildReopenReviewCommand, buildArchiveRecordCommand, buildRestoreRecordCommand]) {
+    expect(action(doc, "d", options)).toMatchObject({ ok: true, noop: true });
+  }
+  expect(buildRescheduleCommand(doc, "r", { today: options.today, newReviewDate: "2030-04-02" }).ok).toBe(false);
 });

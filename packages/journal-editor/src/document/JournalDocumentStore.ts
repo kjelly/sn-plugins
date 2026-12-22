@@ -57,8 +57,8 @@ export class JournalDocumentStore {
       dirty: this.dirty,
       locked: this.locked,
       pendingRemote: this.pendingRemote,
-      canUndo: this.undoStack.length > 0 && !this.locked,
-      canRedo: this.redoStack.length > 0 && !this.locked,
+      canUndo: this.undoStack.length > 0 && !this.locked && this.pendingRemote === undefined,
+      canRedo: this.redoStack.length > 0 && !this.locked && this.pendingRemote === undefined,
       parsed: this.getParsed(),
     };
   }
@@ -137,6 +137,7 @@ export class JournalDocumentStore {
 
   applyFullText(guard: DocumentGuard, nextText: string): { ok: true; text: string } | { ok: false; error: string } {
     if (!this.initialized) return { ok: false, error: "尚未收到宿主筆記內容" };
+    if (this.pendingRemote !== undefined) return { ok: false, error: "請先處理遠端衝突" };
     if (this.locked) return { ok: false, error: "筆記已鎖定，目前為唯讀狀態" };
     if (guard.noteUuid !== this.noteUuid) {
       return { ok: false, error: "目標筆記已切換，已取消寫入以避免錯筆" };
@@ -156,7 +157,7 @@ export class JournalDocumentStore {
   }
 
   undo(): boolean {
-    if (this.locked || this.undoStack.length === 0) return false;
+    if (this.locked || this.pendingRemote !== undefined || this.undoStack.length === 0) return false;
     const prev = this.undoStack.pop()!;
     this.redoStack.push(this.text);
     this.text = prev;
@@ -168,7 +169,7 @@ export class JournalDocumentStore {
   }
 
   redo(): boolean {
-    if (this.locked || this.redoStack.length === 0) return false;
+    if (this.locked || this.pendingRemote !== undefined || this.redoStack.length === 0) return false;
     const next = this.redoStack.pop()!;
     this.undoStack.push(this.text);
     this.text = next;
@@ -194,11 +195,12 @@ export class JournalDocumentStore {
     }
     if (remoteText === this.text) {
       this.baseText = remoteText;
+      this.dirty = false;
       if (this.pendingRemote !== undefined) {
         this.pendingRemote = undefined;
         this.revision += 1;
-        this.emit();
       }
+      this.emit();
       return "unchanged";
     }
     // Never silently overwrite local unsaved edits.
