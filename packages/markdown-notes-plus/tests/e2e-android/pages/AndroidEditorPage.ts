@@ -139,6 +139,35 @@ export class AndroidEditorPage {
     }, EDITOR_MODE_TOOLBAR);
   }
 
+  private async journalButton(label: string) {
+    const button = await $(`//button[normalize-space(.)="${label}"]`);
+    await button.waitForDisplayed({ timeout: 15000 });
+    await button.click();
+  }
+
+  async createJournal(marker: string): Promise<void> {
+    await this.enterExtensionFrame();
+    await this.journalButton("建立日誌");
+    await this.journalButton("原文");
+    const source = await $(".je-source-textarea");
+    await source.waitForDisplayed({ timeout: 15000 });
+    await source.setValue(`# ${marker}\n\n@journal(1) @year(2031)\n`);
+    await this.journalButton("套用原文變更");
+    await (await $(".je-save-sent")).waitForDisplayed({ timeout: 15000 });
+    await this.assertNoHostModal("after journal save");
+  }
+
+  async verifyJournal(marker: string): Promise<void> {
+    await this.enterExtensionFrame();
+    await this.journalButton("原文");
+    await (await $(".je-source-textarea")).waitForDisplayed({ timeout: 15000 });
+    const text = await browser.execute(() => document.querySelector<HTMLTextAreaElement>(".je-source-textarea")?.value);
+    if (!text?.includes(marker) || !text.includes("@journal(1) @year(2031)")) {
+      throw new Error("Reopened journal did not preserve the saved Markdown");
+    }
+    await this.assertNoHostModal("after journal reopen");
+  }
+
   async waitForEditorReady(): Promise<void> {
     await this.switchToWritingEditor();
     await this.assertNoHostModal("after editor frame selection");

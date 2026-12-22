@@ -54,3 +54,33 @@ test("Vite dev serves the package-root extension manifest", async () => {
     await server.close();
   }
 });
+
+for (const [key, identifier, name] of [
+  ["markdown-notes-plus", "org.standardnotes.markdown-notes-plus", "Markdown Notes+"],
+  ["journal-editor", "journal-editor", "Journal Editor"],
+]) {
+  test(`${key} serves distinct Web and emulator installation URLs`, async () => {
+    const root = fileURLToPath(new URL(`../../${key}/`, import.meta.url));
+    const server = await createServer({
+      root: root + "src",
+      configFile: root + "vite.config.ts",
+      server: { host: "127.0.0.1", port: 0 },
+      optimizeDeps: { noDiscovery: true },
+    });
+    try {
+      await server.listen();
+      const origin = server.resolvedUrls!.local[0];
+      for (const [route, expected] of [
+        ["standardnotes-web", process.env.E2E_EDITOR_ORIGIN ?? origin],
+        ["android", "http://10.0.2.2:5173"],
+      ]) {
+        const manifest = await fetchManifest(new URL(`/e2e/${route}.ext.json`, origin).href);
+        assertEquals(manifest.identifier, identifier);
+        assertEquals(manifest.name, name);
+        assertEquals(manifest.url, new URL("/index.html", expected).href);
+      }
+    } finally {
+      await server.close();
+    }
+  });
+}

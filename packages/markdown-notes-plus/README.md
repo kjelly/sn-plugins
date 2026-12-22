@@ -206,27 +206,42 @@ test-only manifest and iframe assertion use that same origin.
 
 ## Android E2E Testing with Official Standard Notes APK
 
-To run end-to-end integration tests using the official release APK of Standard Notes on an Android device or emulator:
+To run end-to-end integration tests using the official release APK of Standard Notes on an Android emulator:
 
-1. **Start Android Emulator / Connect Physical Device**:
-   Ensure `adb devices` lists your active Android device or emulator.
+1. **Prepare a dedicated emulator**
+   Disconnect other devices. Start with a fresh offline workspace for each run.
+   The runner preserves existing app data and expects a new plugin installation.
 
 2. **Download Official Standard Notes APK**:
    ```bash
-   bash scripts/download-official-sn-apk.sh
+   bash packages/markdown-notes-plus/scripts/download-official-sn-apk.sh
    ```
 
-3. **Start Local Dev Server**:
-   ```bash
-   mise exec -- npm run dev -- --host 0.0.0.0 --port 5173
-   ```
-   (The server serves the editor at `/index.html` and the extension manifest at `/ext.json`).
+3. **Run the host suite** from the repository root. Leave ports 5173 and 4723 free.
+   The runner builds the selected editor, serves a production preview and
+   starts Appium. With no connected device it starts the preconfigured
+   `android_test_avd` emulator in read-only mode. Use a dedicated emulator
+   with synthetic data. The manifest at `/e2e/android.ext.json` uses the
+   emulator gateway `10.0.2.2`.
 
-4. **Run Appium / WebdriverIO Android E2E Suite**:
    ```bash
    mise run test:e2e:android-app
+   E2E_EDITOR=journal-editor mise run test:e2e:android-app
    ```
-   *For physical devices over USB*, forward the port first:
-   ```bash
-   adb reverse tcp:5173 tcp:5173
-   ```
+
+### Selecting the editor for host tests
+
+Both host suites accept `E2E_EDITOR=markdown-notes-plus` (default) or
+`E2E_EDITOR=journal-editor`. Web tests need a running Standard Notes Web
+instance and a fresh offline workspace. The Web suite skips when the host
+URL is unset during ordinary browser tests.
+
+```bash
+E2E_EDITOR=journal-editor E2E_STANDARDNOTES_WEB_URL=http://127.0.0.1:3001 mise run test:e2e:standardnotes-web
+```
+
+The shared target definitions live in [host-editor.ts](../../scripts/host-editor.ts).
+The Web and Android suites use host controls for installation and editor
+selection, then exercise each editor's own controls and reopen the saved note.
+The local manifests are dev/preview routes only. They do not replace the
+published manifest or change the package's static `ext.json`.

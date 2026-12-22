@@ -9,6 +9,8 @@ export const appiumEndpoint = resolveAppiumEndpoint(process.env.APPIUM_PORT);
 
 export const config = {
   runner: "local",
+  // Appium drives the headless emulator directly. xvfb-run loses the WDIO IPC descriptor.
+  autoXvfb: false,
   ...appiumEndpoint,
   autoCompileOpts: {
     autoCompile: true,

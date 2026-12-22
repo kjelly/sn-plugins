@@ -1,0 +1,54 @@
+{
+  "name": "@local/journal-editor",
+  "version": "0.1.0",
+  "description": "Annual Journal Editor for Standard Notes with Decisions, Experiments, Review Queue, Mistakes/Insights, and Analytics stored in plain Markdown.",
+  "author": "__OWNER__",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "mise exec -- vite build",
+    "lint": "mise exec -- eslint src tests",
+    "typecheck": "mise exec -- tsc --noEmit && mise exec -- tsc --project tsconfig.tests.json --noEmit",
+    "test:unit": "mise exec -- bun test --timeout 30000 ./tests/parser.test.ts ./tests/scheduler.test.ts ./tests/commands.test.ts ./tests/export-carryover.test.ts ./tests/p1-knowledge-analytics.test.ts ./tests/search-extraction.test.ts ./tests/record-draft.test.ts",
+    "test:e2e:record-drafts": "npm run build && E2E_PROD=1 mise exec -- playwright test tests/e2e/record-drafts.spec.ts --project=chromium",
+    "test:integration": "mise exec -- bun test --timeout 30000 ./tests/integration.test.ts",
+    "bench:perf": "mise exec -- bun run scripts/benchmark-journal.mjs",
+    "dev": "mise exec -- vite",
+    "preview": "mise exec -- vite preview"
+  },
+  "sn": {
+    "identifier": "journal-editor",
+    "name": "Journal Editor",
+    "content_type": "SN|Component",
+    "area": "editor-editor",
+    "main": "dist/index.html",
+    "index_path": "dist/index.html",
+    "file_type": "md",
+    "note_type": "markdown",
+    "interchangeable": true,
+    "showInGallery": false
+  },
+  "dependencies": {
+    "@standardnotes/component-relay": "github:standardnotes/component-relay#164428640ba59e31e7ca3ca932b7d7521594f17c",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "1.62.1",
+    "@types/bun": "^1.4.3",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.39.5",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.71.1",
+    "vite": "^6.0.5"
+  }
+}

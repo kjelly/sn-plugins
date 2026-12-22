@@ -1,3 +1,4 @@
+import { hostEditor } from "../../../../../scripts/host-editor.ts";
 import { StandardNotesApp } from "../pages/StandardNotesApp.ts";
 import { AndroidEditorPage } from "../pages/AndroidEditorPage.ts";
 import { createPrerequisiteGate } from "../pages/android-harness.ts";
@@ -7,7 +8,8 @@ const SOFT_KEYBOARD_MARKER = "Soft keyboard continuation";
 
 declare const describe: (name: string, fn: () => void) => void;
 declare const it: (name: string, fn: () => Promise<void> | void) => void;
-describe("Official Standard Notes Android APK Integration", () => {
+const target = hostEditor();
+describe(`Official Standard Notes Android APK Integration: ${target.name}`, () => {
   const app = new StandardNotesApp();
   const editor = new AndroidEditorPage();
   const setupPrerequisite = createPrerequisiteGate("Standard Notes Android install and extension setup");
@@ -15,9 +17,18 @@ describe("Official Standard Notes Android APK Integration", () => {
   it("completes setup, exercises the editor, and persists content after reopening", async () => {
     await app.dismissOnboarding();
     await app.openSettings();
-    await app.installCustomPlugin("http://10.0.2.2:5173/ext.json");
-    await app.createNewNote();
-    await app.selectEditor("Markdown Notes+");
+    await app.installCustomPlugin("http://10.0.2.2:5173/e2e/android.ext.json", target.name);
+    const marker = `Host note ${Date.now()}`;
+    await app.createNewNote(marker);
+    await app.selectEditor(target.name);
+    if (target.key === "journal-editor") {
+      const body = `Journal Android ${Date.now()}`;
+      await editor.createJournal(body);
+      await app.returnToNotesList();
+      await app.openExistingNote(marker);
+      await editor.verifyJournal(body);
+      return;
+    }
     await editor.waitForEditorReady();
     setupPrerequisite.markReady();
 
@@ -36,7 +47,7 @@ describe("Official Standard Notes Android APK Integration", () => {
     await app.returnToNotesList();
 
     for (let attempt = 1; attempt <= 5; attempt += 1) {
-      await app.openExistingNote(SAVED_NOTE_MARKER);
+      await app.openExistingNote(marker);
       const visibleEditorText = await editor.waitForVisibleText(SAVED_NOTE_MARKER);
       if (!visibleEditorText.includes(SAVED_NOTE_MARKER)) {
         throw new Error(

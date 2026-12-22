@@ -12,10 +12,17 @@ python = "3.13.7"
 # `mise install` provisions Node, Bun, and Python, then `mise run deps`
 # restores the exact npm dependency graph from package-lock.json.
 [tasks.deps]
-description = "Install the locked Markdown Notes+ npm dependencies"
-dir = "packages/markdown-notes-plus"
-sources = ["packages/markdown-notes-plus/package.json", "packages/markdown-notes-plus/package-lock.json"]
-run = "npm ci"
+description = "Install the locked npm dependencies for plugin packages"
+sources = [
+  "packages/markdown-notes-plus/package.json",
+  "packages/markdown-notes-plus/package-lock.json",
+  "packages/journal-editor/package.json",
+  "packages/journal-editor/package-lock.json",
+]
+run = '''
+npm --prefix packages/markdown-notes-plus ci
+npm --prefix packages/journal-editor ci
+'''
 
 [tasks."playwright:install"]
 description = "Install Chromium and Firefox for local browser tests"
@@ -30,28 +37,36 @@ dir = "packages/markdown-notes-plus"
 run = "npx playwright install --with-deps chromium firefox"
 
 [tasks.lint]
-description = "Lint Markdown Notes+"
+description = "Lint Markdown Notes+ and Journal Editor"
 depends = ["deps"]
-dir = "packages/markdown-notes-plus"
-run = "npm run lint"
+run = '''
+npm --prefix packages/markdown-notes-plus run lint
+npm --prefix packages/journal-editor run lint
+'''
 
 [tasks.typecheck]
-description = "Type-check Markdown Notes+"
+description = "Type-check Markdown Notes+ and Journal Editor"
 depends = ["deps"]
-dir = "packages/markdown-notes-plus"
-run = "npm run typecheck"
+run = '''
+npm --prefix packages/markdown-notes-plus run typecheck
+npm --prefix packages/journal-editor run typecheck
+'''
 
 [tasks."test:unit"]
-description = "Run the Bun unit and projection regression suite"
+description = "Run the Bun unit and projection regression suites"
 depends = ["deps"]
-dir = "packages/markdown-notes-plus"
-run = "npm run test:unit"
+run = '''
+npm --prefix packages/markdown-notes-plus run test:unit
+npm --prefix packages/journal-editor run test:unit
+'''
 
 [tasks."test:integration"]
-description = "Run Milkdown and source-history integration boundaries"
+description = "Run integration boundary suites for Markdown Notes+ and Journal Editor"
 depends = ["deps"]
-dir = "packages/markdown-notes-plus"
-run = "npm run test:integration"
+run = '''
+npm --prefix packages/markdown-notes-plus run test:integration
+npm --prefix packages/journal-editor run test:integration
+'''
 
 [tasks."test:e2e"]
 description = "Run Chromium production browser end-to-end tests"
@@ -152,6 +167,8 @@ description = "Run the pull-request verification workflow with Mise-managed tool
 depends = ["playwright:install:ci"]
 run = '''
 npm --prefix packages/markdown-notes-plus run typecheck
+npm --prefix packages/journal-editor run typecheck
+npm --prefix packages/journal-editor run lint
 for attempt in 1 2 3; do
   if npm --prefix packages/markdown-notes-plus test; then
     break
@@ -162,11 +179,17 @@ for attempt in 1 2 3; do
   sleep $((attempt * 5))
 done
 npm --prefix packages/markdown-notes-plus run test:unit
+npm --prefix packages/journal-editor run test:unit
 npm --prefix packages/markdown-notes-plus run test:integration
+npm --prefix packages/journal-editor run test:integration
 npm --prefix packages/markdown-notes-plus run test:e2e:release
+npm --prefix packages/journal-editor run test:e2e:record-drafts
 npm --prefix packages/markdown-notes-plus run build
+npm --prefix packages/journal-editor run build
 test -s packages/markdown-notes-plus/dist/index.html
+test -s packages/journal-editor/dist/index.html
 for asset in packages/markdown-notes-plus/dist/assets/*.js; do node --check "$asset"; done
+for asset in packages/journal-editor/dist/assets/*.js; do node --check "$asset"; done
 python3 scripts/build_test.py
 python3 scripts/build.py --owner test-owner --base-url https://example.invalid/sn-plugins
 npm --prefix packages/markdown-notes-plus run test:artifacts
