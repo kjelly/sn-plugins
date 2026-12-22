@@ -70,7 +70,14 @@ export function recordEdits(
     : siblingIndent(p, kind);
   const eol = nl(p);
   const f = assign(old?.f ?? {}, values);
-  const name = kind === "week" && !title.trim() ? "" : checkTitle(title);
+  // Titles already in the plan were accepted by the parser, so only new or
+  // edited titles go through the stricter input validation.
+  const name =
+    kind === "week" && !title.trim()
+      ? ""
+      : old && title.trim() === old.title
+        ? old.title
+        : checkTitle(title);
   const edits: Edit[] = [];
   const lines: string[] = [];
   for (const label of kind === "goal" ? goalLabels : weekLabels) {

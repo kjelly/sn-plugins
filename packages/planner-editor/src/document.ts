@@ -217,13 +217,15 @@ export function parse(text: string) {
         ends.set(open, pos.start.offset!);
       const heading = text.slice(pos.start.offset, pos.end.offset).trim();
       info = undefined;
-      weekHeading = undefined;
       if (kind === "week" && block.depth === 3) {
         weekHeading = heading.slice(4).trim();
         if (headings.has(weekHeading)) error(pos.start.line, "重複週標題");
         headings.set(weekHeading, pos.end.offset!);
         continue;
       }
+      // Only an H2 or H1 ends a section; nested headings keep its context.
+      if (block.depth > 2) continue;
+      weekHeading = undefined;
       kind =
         block.depth === 2
           ? (Object.keys(sections) as Kind[]).find(

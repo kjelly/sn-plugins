@@ -242,3 +242,30 @@ test("plain list optimization preserves Unicode titles, duplicate diagnostics an
   const dup = parse(text.replace("id=o_3", "id=o_2"));
   expect(dup.errors[0].line).toBe(t.base.line);
 });
+
+test("nested headings keep week context and unchanged titles skip validation", () => {
+  const raw = sample.replace(
+    "## 固定任務規則",
+    "#### Meeting notes\n- 討論重點\n\n### 2030-01-14\n" +
+      "- Run `npm test` `@yp-week(start=2030-01-14;capacity=330)`\n\n" +
+      "## 固定任務規則",
+  );
+  const p = checked(raw);
+  expect([...p.weeks.keys()]).toEqual(["2030-01-07", "2030-01-14"]);
+  expect(load(p, "2030-01-14").balance).toBe(270);
+  const saved = checked(
+    saveRecord(
+      p,
+      "week",
+      "Run `npm test`",
+      { start: "2030-01-14", capacity: "330" },
+      {},
+      true,
+    ),
+  );
+  expect(saved.text.match(/@yp-week\(start=2030-01-14/g)).toHaveLength(1);
+  expect(load(saved, "2030-01-14").balance).toBe(270);
+  expect(() =>
+    saveRecord(p, "week", "new `title`", { start: "2030-01-14" }, {}),
+  ).toThrow("避免反引號");
+});
