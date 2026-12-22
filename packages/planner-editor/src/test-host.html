@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>Planner Editor Test Host</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+      header { padding: 8px 12px; background: #eee; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      button { cursor: pointer; }
+      textarea { width: 100%; height: 90px; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 11px; }
+      iframe { flex: 1; border: none; width: 100%; }
+      pre { margin: 0; max-height: 90px; overflow: auto; background: #111; color: #ddd; padding: 6px 10px; font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Local SN Test Host</strong>
+      <button id="btn-push" type="button">推送目前文字（遠端更新）</button>
+      <button id="btn-sample" type="button">載入 2030 範例</button>
+      <button id="btn-empty" type="button">空白筆記</button>
+      <button id="btn-lock" type="button">切換鎖定</button>
+    </header>
+    <textarea id="note-text" aria-label="目前筆記文字"></textarea>
+    <iframe id="editor"></iframe>
+    <pre id="log"></pre>
+    <script>
+      const SAMPLE = "> sn-yearly-planner:v1 year=2030 timezone=Etc/UTC week-start=MO\n\n## 固定任務規則\n\n## 單次任務\n\n## 實例狀態與例外\n";
+
+      const frame = document.getElementById("editor");
+      const logEl = document.getElementById("log");
+      const noteTextEl = document.getElementById("note-text");
+      const params = new URLSearchParams(location.search);
+      const deferEditorStart = params.get("deferEditorStart") === "1";
+      const initialText = params.get("text");
+      const sessionKey = "local-test-session";
+
+      let note = {
+        uuid: "note-1",
+        content: { text: initialText ?? SAMPLE, appData: { "org.standardnotes.sn": { locked: false } } },
+      };
+      let streamMessageId = null;
+      let saveCount = 0;
+      let lastSavedText = "";
+      let handshakeResolve;
+      let handshakeSettled = false;
+      const handshake = new Promise((resolve) => { handshakeResolve = resolve; });
+
+      noteTextEl.value = note.content.text;
+
+      function log(msg) {
+        logEl.textContent = `[${new Date().toISOString()}] ${msg}\n` + logEl.textContent;
+      }
+
+      function settleHandshake() {
+        if (handshakeSettled) return;
+        handshakeSettled = true;
+        handshakeResolve();
+      }
+
+      function sendContext(metaOnly = false) {
+        if (!streamMessageId) return;
+        frame.contentWindow.postMessage({
+          action: "reply",
+          original: { messageId: streamMessageId },
+          data: { item: { ...note, isMetadataUpdate: metaOnly } },
+        }, "*");
+      }
+
+      function sendRegistration() {
+        if (!frame.contentWindow) return;
+        frame.contentWindow.postMessage({
+          action: "component-registered",
+          sessionKey,
+          componentData: {},
+          data: { environment: "web", platform: "web", uuid: "local-test-host", activeThemeUrls: [] },
+        }, "*");
+      }
+
+      function refreshTextarea() {
+        noteTextEl.value = note.content.text;
+      }
+
+      function pushNote(nextText, metaOnly = false) {
+        note.content.text = nextText;
+        refreshTextarea();
+        sendContext(metaOnly);
+      }
+
+      window.__SN_MOCK_HOST__ = {
+        setNote(text, uuid = "note-1", locked = false) {
+          note = { uuid, content: { text, appData: { "org.standardnotes.sn": { locked } } } };
+          refreshTextarea();
+          log(`set note ${uuid} (${text.length} chars)`);
+          // Deliver the new context item so the editor sees a real note switch.
+          sendContext(false);
+        },
+        updateCurrentNote(text) {
+          log(`remote update (${text.length} chars)`);
+          pushNote(text);
+        },
+        pushTextarea() {
+          log("push textarea as remote update");
+          pushNote(noteTextEl.value);
+        },
+        setLocked(locked) {
+          note.content.appData["org.standardnotes.sn"].locked = locked;
+          log(`lock=${locked}`);
+          sendContext(true);
+        },
+        startEditor() {
+          if (!frame.getAttribute("src")) {
+            frame.src = "./index.html";
+          }
+        },
+        waitForHandshake() {
+          return handshake;
+        },
+        getNoteText() {
+          return note.content.text;
+        },
+        getSaveCount() {
+          return saveCount;
+        },
+        getLastSavedText() {
+          return lastSavedText;
+        },
+      };
+
+      window.addEventListener("message", (event) => {
+        const msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (!msg || !msg.action) return;
+        if (msg.action === "stream-context-item") {
+          streamMessageId = msg.messageId;
+          sendContext(false);
+          settleHandshake();
+          log("<- stream-context-item (replied)");
+        } else if (msg.action === "save-items") {
+          const item = msg.data?.items?.[0];
+          if (item?.content?.text !== undefined) {
+            note.content.text = item.content.text;
+            lastSavedText = item.content.text;
+            saveCount += 1;
+            refreshTextarea();
+            log(`saved ${item.content.text.length} chars (#${saveCount})`);
+          }
+          if (msg.messageId) {
+            frame.contentWindow.postMessage({ action: "reply", original: { messageId: msg.messageId }, data: {} }, "*");
+          }
+        }
+      });
+
+      frame.addEventListener("load", sendRegistration);
+
+      document.getElementById("btn-push").addEventListener("click", () => window.__SN_MOCK_HOST__.pushTextarea());
+      document.getElementById("btn-sample").addEventListener("click", () => window.__SN_MOCK_HOST__.setNote(SAMPLE));
+      document.getElementById("btn-empty").addEventListener("click", () => window.__SN_MOCK_HOST__.setNote("", "note-empty"));
+      document.getElementById("btn-lock").addEventListener("click", () => {
+        const current = note.content.appData["org.standardnotes.sn"].locked;
+        window.__SN_MOCK_HOST__.setLocked(!current);
+      });
+
+      if (!deferEditorStart) window.__SN_MOCK_HOST__.startEditor();
+    </script>
+  </body>
+</html>

@@ -57,6 +57,7 @@ test("Vite dev serves the package-root extension manifest", async () => {
 
 for (const [key, identifier, name] of [
   ["markdown-notes-plus", "org.standardnotes.markdown-notes-plus", "Markdown Notes+"],
+  ["planner-editor", "planner-editor", "Planner Editor"],
   ["journal-editor", "journal-editor", "Journal Editor"],
 ]) {
   test(`${key} serves distinct Web and emulator installation URLs`, async () => {

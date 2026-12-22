@@ -139,27 +139,64 @@ export class AndroidEditorPage {
     }, EDITOR_MODE_TOOLBAR);
   }
 
-  private async journalButton(label: string) {
+  private async editorButton(label: string) {
     const button = await $(`//button[normalize-space(.)="${label}"]`);
     await button.waitForDisplayed({ timeout: 15000 });
     await button.click();
   }
 
+  async createPlanner(marker: string): Promise<void> {
+    await this.enterExtensionFrame();
+    await this.editorButton("預覽建立");
+    await this.editorButton("確認套用");
+    await this.editorButton("＋ 新增任務");
+    const title = await $('input[name="title"]');
+    await title.waitForDisplayed({ timeout: 15000 });
+    await title.setValue(marker);
+    await this.editorButton("儲存");
+    await (await $("article .title")).waitForDisplayed({ timeout: 15000 });
+    await this.assertNoHostModal("after planner save");
+  }
+
+  async verifyPlanner(marker: string): Promise<void> {
+    await this.enterExtensionFrame();
+    // A tap during the mobile transition can land on the add button.
+    // Only dismiss an empty new-task form, never an edit or a draft.
+    const emptyForm = await browser.execute(() => {
+      const form = document.querySelector("dialog[open]");
+      return form?.querySelector("h2")?.textContent === "新增任務"
+        && form.querySelector<HTMLInputElement>('input[name="title"]')?.value === "";
+    });
+    if (emptyForm) {
+      await browser.execute(() => document.querySelector<HTMLInputElement>('dialog input[name="title"]')?.blur());
+      await this.editorButton("取消");
+    }
+    await (await $("article .title")).waitForDisplayed({ timeout: 15000 });
+    await this.editorButton("Source");
+    const source = await $('textarea[aria-label="Markdown 原文"]');
+    await source.waitForDisplayed({ timeout: 15000 });
+    const text = await browser.execute(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 原文"]')?.value);
+    if (!text?.includes(marker) || !text.includes("@yp-once(")) {
+      throw new Error("Reopened planner did not preserve the saved task");
+    }
+    await this.assertNoHostModal("after planner reopen");
+  }
+
   async createJournal(marker: string): Promise<void> {
     await this.enterExtensionFrame();
-    await this.journalButton("建立日誌");
-    await this.journalButton("原文");
+    await this.editorButton("建立日誌");
+    await this.editorButton("原文");
     const source = await $(".je-source-textarea");
     await source.waitForDisplayed({ timeout: 15000 });
     await source.setValue(`# ${marker}\n\n@journal(1) @year(2031)\n`);
-    await this.journalButton("套用原文變更");
+    await this.editorButton("套用原文變更");
     await (await $(".je-save-sent")).waitForDisplayed({ timeout: 15000 });
     await this.assertNoHostModal("after journal save");
   }
 
   async verifyJournal(marker: string): Promise<void> {
     await this.enterExtensionFrame();
-    await this.journalButton("原文");
+    await this.editorButton("原文");
     await (await $(".je-source-textarea")).waitForDisplayed({ timeout: 15000 });
     const text = await browser.execute(() => document.querySelector<HTMLTextAreaElement>(".je-source-textarea")?.value);
     if (!text?.includes(marker) || !text.includes("@journal(1) @year(2031)")) {

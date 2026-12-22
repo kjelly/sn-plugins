@@ -136,12 +136,10 @@ export class StandardNotesApp {
       const webInput = await $('input[placeholder="Enter Plugin URL"]');
       await webInput.waitForDisplayed({ timeout: 10000 });
       await webInput.setValue(manifestUrl);
+      // UiAutomator's hideKeyboard can send both ESC and BACK, closing
+      // Preferences after the IME disappears. End input inside the WebView.
+      await browser.executeScript("document.activeElement?.blur()", []);
       await browser.switchContext("NATIVE_APP");
-      // WebView typing leaves the soft keyboard open. The native form's
-      // Install button is below that reduced viewport, so close the keyboard
-      // through UiAutomator2 rather than using BACK (which can leave
-      // Preferences altogether).
-      await browser.executeScript("mobile: hideKeyboard", [{}]);
     } else {
       await urlInput.click();
       // Fall back to key events when the APK does not expose a debuggable
@@ -150,7 +148,9 @@ export class StandardNotesApp {
       await browser.keys(["TAB"]);
     }
 
-    const installButton = await $('(//*[@text="Install"])[last()]');
+    // The gallery has other Install buttons. Wait for the custom URL's
+    // enabled action instead of caching a disabled gallery row during layout.
+    const installButton = await $('(//android.widget.EditText)[last()]/following::*[@text="Install" and @enabled="true"][1]');
     await installButton.waitForDisplayed({ timeout: 5000 });
     await installButton.waitForEnabled({ timeout: 5000 });
     await installButton.click();
@@ -202,7 +202,7 @@ export class StandardNotesApp {
     // The drawer may appear after the overlay disappears. Wait for a visible
     // destination instead of assuming the animation has ended after one second.
     for (let attempt = 0; attempt < 15; attempt += 1) {
-      const notes = await $('//*[@text="Notes"]');
+      const notes = await $('//*[@text="Notes" or (@class="android.widget.Button" and starts-with(@text, "Notes ") and number(substring-after(@text, "Notes ")) >= 0)]');
       if (await notes.isExisting() && await notes.isDisplayed()) {
         await notes.click();
         break;
@@ -224,7 +224,14 @@ export class StandardNotesApp {
     const titleInput = await $('//*[@resource-id="note-title-editor"]');
     await titleInput.waitForDisplayed({ timeout: 15000 });
     await titleInput.setValue(title);
-    await browser.executeScript("mobile: hideKeyboard", [{}]);
+    const webView = (await browser.getContexts()).find(context => context.includes("WEBVIEW"));
+    if (webView) {
+      await browser.switchContext(webView);
+      await browser.executeScript("document.activeElement?.blur()", []);
+      await browser.switchContext("NATIVE_APP");
+    } else {
+      await browser.executeScript("mobile: hideKeyboard", [{}]);
+    }
   }
 
   async selectEditor(editorName: string): Promise<void> {

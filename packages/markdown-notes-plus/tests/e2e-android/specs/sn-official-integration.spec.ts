@@ -21,6 +21,14 @@ describe(`Official Standard Notes Android APK Integration: ${target.name}`, () =
     const marker = `Host note ${Date.now()}`;
     await app.createNewNote(marker);
     await app.selectEditor(target.name);
+    if (target.key === "planner-editor") {
+      const body = `Planner Android ${Date.now()}`;
+      await editor.createPlanner(body);
+      await app.returnToNotesList();
+      await app.openExistingNote(marker);
+      await editor.verifyPlanner(body);
+      return;
+    }
     if (target.key === "journal-editor") {
       const body = `Journal Android ${Date.now()}`;
       await editor.createJournal(body);

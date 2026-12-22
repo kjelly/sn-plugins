@@ -231,8 +231,8 @@ To run end-to-end integration tests using the official release APK of Standard N
 
 ### Selecting the editor for host tests
 
-Both host suites accept `E2E_EDITOR=markdown-notes-plus` (default) or
-`E2E_EDITOR=journal-editor`. Web tests need a running Standard Notes Web
+Both host suites accept `E2E_EDITOR=markdown-notes-plus` (default),
+`E2E_EDITOR=journal-editor` or `E2E_EDITOR=planner-editor`. Web tests need a running Standard Notes Web
 instance and a fresh offline workspace. The Web suite skips when the host
 URL is unset during ordinary browser tests.
 

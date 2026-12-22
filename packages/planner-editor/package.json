@@ -1,0 +1,54 @@
+{
+  "name": "@local/planner-editor",
+  "version": "0.1.0",
+  "description": "Annual Markdown planner with weekly schedules and recurring tasks for Standard Notes.",
+  "author": "__OWNER__",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "mise exec -- vite build",
+    "lint": "mise exec -- eslint src tests",
+    "typecheck": "mise exec -- tsc --noEmit && mise exec -- tsc --project tsconfig.tests.json --noEmit",
+    "test:unit": "mise exec -- bun test ./tests/planner.test.ts",
+    "test:integration": "mise exec -- bun test --timeout 30000 ./tests/integration.test.ts",
+    "dev": "mise exec -- vite",
+    "preview": "mise exec -- vite preview",
+    "test:e2e": "PLANNER_TEST_HOST=1 npm run build && E2E_PROD=1 mise exec -- playwright test --project=chromium"
+  },
+  "sn": {
+    "identifier": "planner-editor",
+    "name": "Planner Editor",
+    "content_type": "SN|Component",
+    "area": "editor-editor",
+    "main": "dist/index.html",
+    "index_path": "dist/index.html",
+    "file_type": "md",
+    "note_type": "markdown",
+    "interchangeable": true,
+    "showInGallery": false
+  },
+  "dependencies": {
+    "@standardnotes/component-relay": "github:standardnotes/component-relay#164428640ba59e31e7ca3ca932b7d7521594f17c",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "mdast-util-from-markdown": "2.0.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "1.62.1",
+    "@types/bun": "^1.4.3",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.39.5",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.71.1",
+    "vite": "^6.0.5"
+  }
+}
