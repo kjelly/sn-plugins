@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { monday } from "./calendar";
+import { useMemo, useState } from "react";
+import { monday, type Fields } from "./calendar";
 import type { Entry, Plan } from "./document";
 import { GoalChoice, Priority, values } from "./Fields";
 import { goalLabels, weekLabels } from "./relations";
@@ -32,7 +32,7 @@ export function Annual({
   plan: Plan;
   go: (date: string) => void;
 }) {
-  const [data] = useState(() => overview(plan));
+  const data = useMemo(() => overview(plan), [plan]);
   return (
     <>
       <h3>全年 · {completion(data.year)}</h3>
@@ -60,15 +60,22 @@ export function Annual({
     </>
   );
 }
-type EditorProps = { plan: Plan; save: (produce: () => string) => void };
+type EditorProps = {
+  plan: Plan;
+  save: (produce: () => string, done?: () => void) => void;
+};
 function Details({
   plan,
   entry,
   labels,
+  draft,
+  edit,
 }: {
   plan: Plan;
   entry?: Entry;
   labels: string[];
+  draft?: Fields;
+  edit?: (name: string, value: string) => void;
 }) {
   const fields = entry && plan.records.get(entry)?.details;
   return (
@@ -76,7 +83,12 @@ function Details({
       {labels.map((k) => (
         <label key={k}>
           {k}
-          <input name={k} defaultValue={fields?.get(k)?.value} />
+          <input
+            name={k}
+            defaultValue={edit ? undefined : fields?.get(k)?.value}
+            value={edit ? (draft?.[k] ?? fields?.get(k)?.value ?? "") : undefined}
+            onChange={edit ? (e) => edit(k, e.target.value) : undefined}
+          />
         </label>
       ))}
     </div>
@@ -185,26 +197,55 @@ export function Goals({ plan, save }: EditorProps) {
   );
 }
 
-export function Review({ plan, save, date }: EditorProps & { date: string }) {
+// Typed review input belongs to the note, not to one mounted panel: keep it
+// with the session so a remote edit, lock change or note switch restores it.
+export type WeekDraft = {
+  start: string;
+  values: Fields;
+  snapshot: boolean;
+};
+export function Review({
+  plan,
+  save,
+  date,
+  draft,
+  update,
+}: EditorProps & {
+  date: string;
+  draft?: WeekDraft;
+  update: (draft?: WeekDraft) => void;
+}) {
   const start = monday(date);
   const record = plan.weeks.get(start);
   const info = record && plan.records.get(record);
   const s = load(plan, date);
-  const [capacity, setCapacity] = useState(record?.f.capacity ?? "");
+  const kept: WeekDraft =
+    draft?.start === start ? draft : { start, values: {}, snapshot: false };
+  const value = (name: string, of = "") => kept.values[name] ?? of;
+  const edit = (name: string, v: string) =>
+    update({ ...kept, values: { ...kept.values, [name]: v } });
+  const fields = {
+    ...record?.f,
+    goal: value("goal", record?.f.goal),
+    priority: value("priority", record?.f.priority),
+  };
+  const capacity = value("capacity", record?.f.capacity);
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
-        save(() =>
-          saveRecord(
-            plan,
-            "week",
-            String(data.get("title")),
-            { start, ...values(data, ["capacity", "priority", "goal"]) },
-            values(data, weekLabels),
-            data.has("snapshot"),
-          ),
+        save(
+          () =>
+            saveRecord(
+              plan,
+              "week",
+              String(data.get("title")),
+              { start, ...values(data, ["capacity", "priority", "goal"]) },
+              values(data, weekLabels),
+              data.has("snapshot"),
+            ),
+          () => update(undefined),
         );
       }}
     >
@@ -223,20 +264,43 @@ export function Review({ plan, save, date }: EditorProps & { date: string }) {
             min="0"
             type="number"
             value={capacity}
-            onChange={(e) => setCapacity(e.target.value)}
+            onChange={(e) => edit("capacity", e.target.value)}
           />
         </label>
         <b>{balanceLabel(capacity ? +capacity - s.est : undefined)}</b>
-        <GoalChoice plan={plan} fields={record?.f} />
-        <Priority fields={record?.f} />
+        <GoalChoice
+          plan={plan}
+          fields={fields}
+          onChange={(goal) => edit("goal", goal)}
+        />
+        <Priority
+          fields={fields}
+          onChange={(priority) => edit("priority", priority)}
+        />
       </div>
       <label>
         本週預期成果
-        <input name="title" defaultValue={record?.title} />
+        <input
+          name="title"
+          value={value("title", record?.title)}
+          onChange={(e) => edit("title", e.target.value)}
+        />
       </label>
-      <Details plan={plan} entry={record} labels={weekLabels} />
+      <Details
+        plan={plan}
+        entry={record}
+        labels={weekLabels}
+        draft={kept.values}
+        edit={edit}
+      />
       <label>
-        <input type="checkbox" name="snapshot" /> 另存本週統計快照
+        <input
+          type="checkbox"
+          name="snapshot"
+          checked={kept.snapshot}
+          onChange={(e) => update({ ...kept, snapshot: e.target.checked })}
+        />
+        另存本週統計快照
       </label>
       <button className="primary">儲存週回顧</button>
       {info?.snapshots.map((s, i) => (

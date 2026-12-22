@@ -317,13 +317,17 @@ export function Panel({
   go: (d: string) => void;
 }) {
   const { bridge, rev } = props;
-  const { plan, locked } = bridge.current!;
+  const { plan, locked, forms } = bridge.current!;
   const [result, preview] = useState<Preview>();
   const [message, error] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
+  // A newer plan makes a prepared batch stale: keep the typed form, drop it.
+  useEffect(() => {
+    preview(undefined);
+  }, [rev]);
   function run(fn: () => void) {
     error("");
     try {
@@ -332,9 +336,10 @@ export function Panel({
       error(e instanceof Error ? e.message : "無法套用");
     }
   }
-  const save = (produce: () => string) =>
+  const save = (produce: () => string, done?: () => void) =>
     run(() => {
       bridge.commit(rev, produce());
+      done?.();
       close();
     });
   const batch = { plan, date, preview };
@@ -359,7 +364,15 @@ export function Panel({
         )}
         {tool === "跨年草稿" && <Carry {...props} plan={plan} run={run} />}
         {tool === "目標管理" && <Goals plan={plan} save={save} />}
-        {tool === "週回顧" && <Review plan={plan} date={date} save={save} />}
+        {tool === "週回顧" && (
+          <Review
+            plan={plan}
+            date={date}
+            save={save}
+            draft={forms.week}
+            update={(week) => bridge.editForms(bridge.revision, { week })}
+          />
+        )}
         {tool === "待移轉" && <Transfer {...batch} run={run} />}
         {tool === "規則管理" && <Rules {...batch} run={run} />}
       </div>

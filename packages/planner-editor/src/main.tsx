@@ -11,7 +11,7 @@ import {
   type TaskSelection,
 } from "./tasks";
 import { TaskForm } from "./TaskForm";
-import { Panel, tools, type Tool } from "./Tools";
+import { Panel, tools } from "./Tools";
 import { blocked } from "./relations";
 import { load, balanceLabel } from "./records";
 import { completion } from "./Review";
@@ -60,7 +60,6 @@ function App() {
   const date = valid ? inYear(plan.year, focus || now) : "";
   const days = useMemo(() => (date ? week(plan, date) : []), [plan, date]);
   const totals = date ? load(plan, date, days) : undefined;
-  const [panel, setPanel] = useState<{ tool: Tool; rev: number }>();
   const dragging = useRef<{ task: Task; rev: number } | null>(null);
   const [goal, setGoal] = useState("");
   const [state, setState] = useState("");
@@ -121,7 +120,10 @@ function App() {
           {locked ? "唯讀 · " : ""}
           {conflict
             ? "版本衝突"
-            : source !== undefined || taskDraft || (setup && !plan.year)
+            : source !== undefined ||
+                taskDraft ||
+                s.forms.week ||
+                (setup && !plan.year)
               ? "草稿未儲存"
               : status === "error"
                 ? "送出失敗"
@@ -220,21 +222,26 @@ function App() {
                   disabled={locked && tool !== "年度概覽"}
                   onClick={() => {
                     setError("");
-                    setPanel({ tool, rev });
+                    bridge.editForms(rev, { panel: { tool, date } });
                   }}
                 >
                   {tool}
                 </button>
               ))}
             </nav>
-            {panel?.rev === rev && (
+            {s.forms.panel && (
               <Panel
-                key={rev}
+                key={s.forms.panel.tool}
                 {...props}
-                tool={panel.tool}
-                date={date}
+                tool={s.forms.panel.tool}
+                // A remote edit can move the year under an open panel.
+                date={inYear(plan.year, s.forms.panel.date)}
                 go={setFocus}
-                close={() => setPanel(undefined)}
+                // The panel's own save moves the revision on; close the live
+                // session so the draft leaves no copy behind.
+                close={() =>
+                  bridge.editForms(bridge.revision, { panel: undefined })
+                }
               />
             )}
             {totals && (

@@ -196,3 +196,32 @@ test("batch preview is revision-bound and enters history once", () => {
   expect(() => b.commit(b.revision, next.text)).toThrow();
   expect(saves).toHaveLength(3);
 });
+
+test("panel and review drafts follow the note without writing it", () => {
+  const { bridge: b, receive, saves } = setup();
+  receive(sample);
+  const week = {
+    start: "2030-01-07",
+    values: { 實際成果: "完成兩章" },
+    snapshot: false,
+  };
+  b.editForms(b.revision, {
+    panel: { tool: "週回顧", date: "2030-01-07" },
+    week,
+  });
+  const remote = sample.replace("回顧:待填寫", "回顧:待補");
+  receive(remote);
+  expect(b.current!.forms.week).toEqual(week);
+  receive(remote, "a", true);
+  expect(b.current!.forms.panel).toEqual({
+    tool: "週回顧",
+    date: "2030-01-07",
+  });
+  receive(base, "b");
+  expect(b.current!.forms.week).toBeUndefined();
+  receive(remote);
+  expect(b.current!.forms.week).toEqual(week);
+  expect(b.current!.forms.panel?.tool).toBe("週回顧");
+  expect(b.current!.plan.text).toBe(remote);
+  expect(saves).toHaveLength(0);
+});

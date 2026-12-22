@@ -1,4 +1,6 @@
 import type { TaskDraft } from "../tasks";
+import type { Tool } from "../Tools";
+import type { WeekDraft } from "../Review";
 import { parse, type Plan } from "../document";
 import type { EditorKitDelegate } from "./AndroidCompatibleEditorKit";
 
@@ -25,10 +27,14 @@ export type EditorKitFactory = (
   },
 ) => Kit;
 // Form input survives plan replacement but is never part of a host save,
-// undo snapshot, or Source conflict.
+// undo snapshot, or Source conflict. The open panel and the review draft it
+// holds stay with the note while remote edits, lock changes and note switches
+// replace the session.
 type FormDrafts = {
   task?: TaskDraft;
   setup?: { year: string; zone: string };
+  panel?: { tool: Tool; date: string };
+  week?: WeekDraft;
 };
 type Session = {
   id: string;
@@ -120,7 +126,14 @@ export class PlannerHostBridge {
     )
       return;
     if (s?.id !== id) {
-      if (s && (s.forms.task || s.forms.setup || hasLocalText(s)))
+      if (
+        s &&
+        (s.forms.task ||
+          s.forms.setup ||
+          s.forms.panel ||
+          s.forms.week ||
+          hasLocalText(s))
+      )
         this.drafts.set(s.id, s);
       s = this.drafts.get(id);
       this.drafts.delete(id);

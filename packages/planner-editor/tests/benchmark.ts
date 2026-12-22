@@ -33,6 +33,8 @@ declare global {
     measure: typeof measure;
     __SN_MOCK_HOST__: {
       setNote: (text: string, uuid?: string, locked?: boolean) => void;
+      updateCurrentNote: (text: string) => void;
+      setLocked: (locked: boolean) => void;
       waitForHandshake: () => Promise<void>;
       getSaveCount: () => number;
     };

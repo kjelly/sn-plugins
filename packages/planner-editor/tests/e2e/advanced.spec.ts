@@ -108,3 +108,29 @@ test("restores task links after switching notes", async ({ page }) => {
   await expect(dialog.getByLabel("優先順序")).toHaveValue("2");
   await expect(dialog.locator('input[name="depends"]')).toBeChecked();
 });
+
+test("keeps an unsaved weekly review draft across remote edits, locks and note switches", async ({
+  page,
+}) => {
+  const { button, dialog, host } = await open(page);
+  await button("週回顧").click();
+  await dialog.getByLabel("實際成果").fill("完成兩章");
+  const remote = sample.replace("回顧:待填寫", "回顧:待補");
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    remote,
+  );
+  await expect(host).toHaveValue(remote);
+  await expect(dialog.getByLabel("實際成果")).toHaveValue("完成兩章");
+  await page.evaluate(() => window.__SN_MOCK_HOST__.setLocked(true));
+  await expect(dialog.getByLabel("實際成果")).toHaveValue("完成兩章");
+  await page.evaluate(() => window.__SN_MOCK_HOST__.setLocked(false));
+  await page.evaluate(() => window.__SN_MOCK_HOST__.setNote("plain", "other"));
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate((text) => window.__SN_MOCK_HOST__.setNote(text), remote);
+  await expect(dialog.getByLabel("實際成果")).toHaveValue("完成兩章");
+  await expect(host).toHaveValue(remote);
+  expect(
+    await page.evaluate(() => window.__SN_MOCK_HOST__.getSaveCount()),
+  ).toBe(0);
+});
