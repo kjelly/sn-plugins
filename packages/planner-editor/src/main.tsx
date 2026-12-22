@@ -3,8 +3,14 @@ import { createRoot } from "react-dom/client";
 import { addDays, inYear, slots, today } from "./calendar";
 import { PlannerHostBridge } from "./standardnotes/PlannerHostBridge";
 import { createEditorKit } from "./standardnotes/EditorKitRuntime";
-import { change, stats, week } from "./tasks";
-import { TaskForm, type Selection } from "./TaskForm";
+import {
+  change,
+  stats,
+  week,
+  createTaskDraft,
+  type TaskSelection,
+} from "./tasks";
+import { TaskForm } from "./TaskForm";
 import "./style.css";
 
 const Source = lazy(() => import("./Source"));
@@ -33,7 +39,7 @@ function App() {
   const { plan, locked, source, status } = s;
   const rev = bridge.revision;
   const [error, setError] = useState("");
-  const [selection, select] = useState<Selection>();
+  const { task: taskDraft, setup } = s.forms;
   const [focus, setFocus] = useState("");
   const [line, setLine] = useState<number>();
   const [mode, setMode] = useState<"day" | "week">(() =>
@@ -64,9 +70,9 @@ function App() {
   };
   const props = { bridge, rev, run };
   const jump = (n: number) => setFocus(inYear(plan.year, addDays(date, n)));
-  const open = (next: Selection) => {
+  const open = (next: TaskSelection) => {
     setError("");
-    select(next);
+    bridge.editForms(rev, { task: createTaskDraft(plan, next) });
   };
   return (
     <main data-theme={theme}>
@@ -76,7 +82,7 @@ function App() {
           {locked ? "唯讀 · " : ""}
           {conflict
             ? "版本衝突"
-            : source !== undefined
+            : source !== undefined || taskDraft || (setup && !plan.year)
               ? "草稿未儲存"
               : status === "error"
                 ? "送出失敗"
@@ -117,7 +123,9 @@ function App() {
           <button onClick={() => setLine(0)}>Source</button>
         )}
       </header>
-      {error && !selection && <p role="alert">{error}</p>}
+      {error && (!taskDraft || sourceOpen || conflict) && (
+        <p role="alert">{error}</p>
+      )}
       <Suspense fallback={<p>載入原文…</p>}>
         {conflict ? (
           <Conflict {...props} />
@@ -229,9 +237,7 @@ function App() {
                             <button
                               className="title"
                               disabled={locked}
-                              onClick={() =>
-                                open({ date: day, slot, task: t })
-                              }
+                              onClick={() => open({ date: day, slot, task: t })}
                             >
                               {t.title}
                             </button>
@@ -285,17 +291,17 @@ function App() {
             <p>
               {plan.zone} · 點選任務名稱可編輯或改期，循環規則可在 Source 修改。
             </p>
-            {selection && (
+            {taskDraft && (
               <TaskForm
                 {...props}
                 error={error}
-                selection={selection}
+                draft={taskDraft}
                 close={() => {
                   setError("");
-                  select(undefined);
+                  bridge.editForms(rev, { task: undefined });
                 }}
                 locate={(n) => {
-                  select(undefined);
+                  setError("");
                   setLine(n);
                 }}
               />

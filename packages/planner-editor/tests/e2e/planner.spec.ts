@@ -66,9 +66,9 @@ test("create, schedule, undo and round trip plain text", async ({ page }) => {
   await page.locator("#btn-lock").click();
   await expect(merged).toHaveValue("local + remote");
   await switchNote(page, "note-b", "B note");
-  await expect(
-    frame.getByLabel("Markdown 原文", { exact: true }),
-  ).toHaveValue("B note");
+  await expect(frame.getByLabel("Markdown 原文", { exact: true })).toHaveValue(
+    "B note",
+  );
   await switchNote(page, "note-1", "remote two");
   await expect(merged).toHaveValue("local + remote");
   await expect(frame.getByLabel("本地版本")).toHaveValue("local");
@@ -103,6 +103,11 @@ test("keeps an unsaved task draft through lock and remote updates", async ({
   await host.fill((await host.inputValue()) + "\n");
   await page.locator("#btn-push").click();
   await expect(title).toHaveValue("未存草稿");
+  // Dismissing the stale-add prompt must leave both versions untouched.
+  await button("儲存").click();
+  await expect(title).toHaveValue("未存草稿");
+  await expect(host).not.toHaveValue(/未存草稿/);
+  page.once("dialog", (dialog) => dialog.accept());
   await button("儲存").click();
   await expect(host).toHaveValue(/未存草稿/);
   await frame.getByText("未存草稿", { exact: true }).click();
@@ -159,5 +164,159 @@ test("plain text and previews stay inert, discard without a save", async ({
   await expect(frame.locator("img")).toHaveCount(0);
   await frame.getByText("取消預覽", { exact: true }).click();
   await expect(page.locator("#note-text")).toHaveValue(raw);
+  await expect(page.locator("#log")).not.toContainText("saved");
+});
+
+for (const transition of ["another note", "forced Source"]) {
+  test(`restores a new task after ${transition}`, async ({ page }) => {
+    await page.goto("/test-host.html");
+    const frame = page.frameLocator("#editor");
+    const title = frame.getByLabel("名稱");
+    const plan = await page.locator("#note-text").inputValue();
+    await frame.getByText("＋ 新增任務").click();
+    await title.fill("A 草稿");
+    await frame.getByLabel("日期", { exact: true }).fill("2030-01-07");
+    await frame.getByLabel("時段").selectOption("PM");
+    await frame.getByLabel("預估分鐘").fill("42");
+    await frame.getByLabel("重複").selectOption("WEEKLY");
+    await frame.getByLabel("間隔").fill("3");
+    await frame.getByLabel("截止日（含）").fill("2030-11-30");
+    await frame.locator('input[value="FR"]').check();
+    await switchNote(
+      page,
+      transition === "another note" ? "note-b" : "note-1",
+      "plain",
+    );
+    await expect(
+      frame.getByLabel("Markdown 原文", { exact: true }),
+    ).toHaveValue("plain");
+    await switchNote(page, "note-1", plan);
+    await expect(frame.locator(".cell").first()).toBeVisible();
+    await expect(title).toHaveValue("A 草稿");
+    await expect(frame.getByLabel("生效日")).toHaveValue("2030-01-07");
+    await expect(frame.getByLabel("時段")).toHaveValue("PM");
+    await expect(frame.getByLabel("預估分鐘")).toHaveValue("42");
+    await expect(frame.getByLabel("重複")).toHaveValue("WEEKLY");
+    await expect(frame.getByLabel("間隔")).toHaveValue("3");
+    await expect(frame.getByLabel("截止日（含）")).toHaveValue("2030-11-30");
+    await expect(frame.locator('input[name="day"]:checked')).toHaveCount(2);
+    await expect(frame.locator('input[value="MO"]')).toBeChecked();
+    await expect(frame.locator('input[value="FR"]')).toBeChecked();
+    await expect(page.locator("#log")).not.toContainText("saved");
+  });
+}
+
+async function openEdit(page: Page) {
+  await page.goto("/test-host.html");
+  const frame = page.frameLocator("#editor");
+  const host = page.locator("#note-text");
+  const text = (await host.inputValue()).replace(
+    "## 單次任務",
+    "## 單次任務\n- [ ] 原任務 `@yp-once(id=o_a;date=2030-01-01;slot=AM;est=10)`",
+  );
+  await switchNote(page, "note-1", text);
+  await frame.getByLabel("指定日期").fill("2030-01-01");
+  await frame.getByText("原任務", { exact: true }).click();
+  const title = frame.getByLabel("名稱");
+  await title.fill("修改中");
+  const button = (name: string) =>
+    frame.getByRole("button", { name, exact: true });
+  return { frame, host, text, title, button };
+}
+
+test("isolates add and edit drafts and clears them on cancel and save", async ({
+  page,
+}) => {
+  const { frame, host, text, title, button } = await openEdit(page);
+  await frame.getByLabel("日期", { exact: true }).fill("2030-01-02");
+  await frame.getByLabel("時段").selectOption("EVENING");
+  await frame.getByLabel("預估分鐘").fill("0");
+  await frame.getByLabel("實耗分鐘").fill("24");
+  await switchNote(page, "note-b", text);
+  await button("＋ 新增任務").click();
+  await expect(title).toHaveValue("");
+  await title.fill("筆記 B");
+  await frame.getByLabel("重複").selectOption("MONTHLY");
+  await frame.getByRole("combobox", { name: "每月" }).selectOption("-1");
+  await switchNote(page, "note-1", text);
+  await expect(title).toHaveValue("修改中");
+  await expect(frame.getByLabel("實耗分鐘")).toHaveValue("24");
+  await button("定位原文").click();
+  await button("返回排程").click();
+  await expect(title).toHaveValue("修改中");
+  await button("儲存").click();
+  await expect(host).toHaveValue(
+    text
+      .replace("原任務", "修改中")
+      .replace("01-01;slot=AM;est=10", "01-02;slot=EVENING;est=0;actual=24"),
+  );
+  const saved = await host.inputValue();
+  await switchNote(page, "note-b", text);
+  await expect(title).toHaveValue("筆記 B");
+  await expect(frame.getByRole("combobox", { name: "每月" })).toHaveValue("-1");
+  await button("取消").click();
+  await switchNote(page, "note-1", saved);
+  await expect(frame.getByText("修改中", { exact: true })).toBeVisible();
+  await expect(title).toHaveCount(0);
+  await switchNote(page, "note-b", text);
+  await expect(frame.getByText("原任務", { exact: true })).toBeVisible();
+  await button("＋ 新增任務").click();
+  await expect(title).toHaveValue("");
+  await expect(frame.getByLabel("重複")).toHaveValue("");
+});
+
+for (const resolution of ["套用合併", "採用外部版本"]) {
+  test(`keeps stale edits for review after ${resolution}`, async ({ page }) => {
+    const { frame, host, text, title, button } = await openEdit(page);
+    await button("定位原文").click();
+    const source = frame.getByLabel("Markdown 原文", { exact: true });
+    await source.fill(text + "local");
+    const remote = text.replace("原任務", "遠端任務");
+    await switchNote(page, "note-1", remote);
+    const merged = remote + "merged";
+    await frame.getByLabel("人工合併").fill(merged);
+    page.once("dialog", (dialog) => dialog.accept());
+    await button(resolution).click();
+    await button("返回排程").click();
+    await expect(title).toHaveValue("修改中");
+    await button("儲存").click();
+    await expect(frame.getByRole("alert")).toContainText("任務已變更");
+    await expect(title).toHaveValue("修改中");
+    await expect(host).toHaveValue(resolution === "套用合併" ? merged : remote);
+    await page.keyboard.press("Escape");
+    await frame.getByText("遠端任務", { exact: true }).click();
+    await expect(title).toHaveValue("遠端任務");
+  });
+}
+
+test("copy cannot silently discard edits", async ({ page }) => {
+  const { title, button, host, text } = await openEdit(page);
+  await button("複製").click();
+  await expect(title).toHaveValue("修改中");
+  await expect(host).toHaveValue(text);
+});
+
+test("restores plan setup fields without reviving a stale preview", async ({
+  page,
+}) => {
+  await page.goto("/test-host.html?text=");
+  const frame = page.frameLocator("#editor");
+  const year = frame.getByLabel("年度", { exact: true });
+  const zone = frame.getByLabel("IANA 時區");
+  await year.fill("2042");
+  await zone.fill("Asia/Taipei");
+  await frame.getByText("預覽建立", { exact: true }).click();
+  await expect(frame.getByText("確認套用")).toBeVisible();
+  await switchNote(page, "note-b", "B");
+  await expect(frame.getByLabel("Markdown 原文", { exact: true })).toHaveValue(
+    "B",
+  );
+  await switchNote(page, "note-1", "updated");
+  await expect(frame.getByLabel("Markdown 原文", { exact: true })).toHaveValue(
+    "updated",
+  );
+  await expect(year).toHaveValue("2042");
+  await expect(zone).toHaveValue("Asia/Taipei");
+  await expect(frame.getByText("確認套用")).toHaveCount(0);
   await expect(page.locator("#log")).not.toContainText("saved");
 });

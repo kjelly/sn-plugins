@@ -64,11 +64,11 @@ export default function Source({
   close,
   line,
 }: Props & { close: () => void; line: number }) {
-  const { plan, locked, source } = bridge.current!;
-  const [year, setYear] = useState(String(new Date().getFullYear()));
-  const [zone, setZone] = useState(
-    Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
+  const { plan, locked, source, forms } = bridge.current!;
+  const { year, zone } = forms.setup ?? {
+    year: String(new Date().getFullYear()),
+    zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
   const [preview, setPreview] = useState<{ rev: number; text: string }>();
   const [query, setQuery] = useState("");
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -101,12 +101,19 @@ export default function Source({
               min="1900"
               max="2100"
               value={year}
-              onChange={(e) => setYear(e.target.value)}
+              onChange={(e) =>
+                bridge.editForms(rev, { setup: { year: e.target.value, zone } })
+              }
             />
           </label>
           <label>
             IANA 時區
-            <input value={zone} onChange={(e) => setZone(e.target.value)} />
+            <input
+              value={zone}
+              onChange={(e) =>
+                bridge.editForms(rev, { setup: { year, zone: e.target.value } })
+              }
+            />
           </label>
           <button
             onClick={() =>

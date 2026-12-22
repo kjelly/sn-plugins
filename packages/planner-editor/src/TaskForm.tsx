@@ -1,31 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { monday, slots, weekday, weekdays, type Fields } from "./calendar";
-import { addTask, change, type Task } from "./tasks";
+import { addTask, change, type TaskDraft } from "./tasks";
 import type { Props } from "./Source";
 
-export type Selection = {
-  date: string;
-  slot: string;
-  task?: Task;
-};
 export function TaskForm({
   bridge,
   rev,
   run,
-  selection,
+  draft,
   close,
   locate,
   error,
 }: Props & {
   error: string;
-  selection: Selection;
+  draft: TaskDraft;
   close: () => void;
   locate: (line: number) => void;
 }) {
-  const { task } = selection;
+  const { task, date, slot, title, est, actual, freq, interval, until } = draft;
+  const days = draft.days ?? weekdays.filter((_, i) => weekday(date) === i);
+  const monthDay = draft.monthDay || String(+date.slice(8) || 1);
+  const update = (patch: Partial<TaskDraft>) =>
+    bridge.editForms(rev, { task: { ...draft, ...patch } });
   const { plan, locked } = bridge.current!;
-  const [date, setDate] = useState(selection.date);
-  const [freq, setFreq] = useState("");
   const min = plan.year + "-01-01",
     max = plan.year + "-12-31";
   const recurring = task?.base.kind === "rule";
@@ -38,15 +35,9 @@ export function TaskForm({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const data = new FormData(e.currentTarget);
-          const get = (k: string) => String(data.get(k) ?? "");
           run(() => {
-            const title = get("title"),
-              slot = get("slot"),
-              est = get("est"),
-              actual = get("actual");
             if (task)
-              bridge.commit(
+              bridge.commitTask(
                 rev,
                 change(plan, task, {
                   type: "edit",
@@ -58,6 +49,11 @@ export function TaskForm({
                 }),
               );
             else {
+              if (
+                plan !== draft.plan &&
+                !confirm("筆記已變更，仍要將新任務加入目前版本嗎？")
+              )
+                return;
               const f: Fields = { slot };
               if (est) f.est = est;
               if (!freq) f.date = date;
@@ -70,17 +66,16 @@ export function TaskForm({
                       ? date.slice(0, 8) + "01"
                       : date;
                 f.freq = freq;
-                f.interval = get("interval");
-                if (get("until")) f.until = get("until");
-                if (freq === "WEEKLY") f.byday = data.getAll("day").join(",");
-                if (freq === "MONTHLY") f.bymonthday = get("day");
+                f.interval = interval;
+                if (until) f.until = until;
+                if (freq === "WEEKLY") f.byday = days.join(",");
+                if (freq === "MONTHLY") f.bymonthday = monthDay;
               }
-              bridge.commit(
+              bridge.commitTask(
                 rev,
                 addTask(plan, freq ? "rule" : "once", title, f),
               );
             }
-            close();
           });
         }}
       >
@@ -94,7 +89,13 @@ export function TaskForm({
         )}
         <label>
           名稱
-          <input name="title" required autoFocus defaultValue={task?.title} />
+          <input
+            name="title"
+            required
+            autoFocus
+            value={title}
+            onChange={(e) => update({ title: e.target.value })}
+          />
         </label>
         <div className="bar">
           <label>
@@ -105,12 +106,16 @@ export function TaskForm({
               value={date}
               min={min}
               max={max}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => update({ date: e.target.value })}
             />
           </label>
           <label>
             時段
-            <select name="slot" defaultValue={selection.slot}>
+            <select
+              name="slot"
+              value={slot}
+              onChange={(e) => update({ slot: e.target.value })}
+            >
               {slots.map((s) => (
                 <option key={s}>{s}</option>
               ))}
@@ -123,7 +128,8 @@ export function TaskForm({
                 type="number"
                 name="est"
                 min="0"
-                defaultValue={task?.est}
+                value={est}
+                onChange={(e) => update({ est: e.target.value })}
               />
             </label>
           )}
@@ -134,7 +140,8 @@ export function TaskForm({
                 type="number"
                 name="actual"
                 min="0"
-                defaultValue={task.actual}
+                value={actual}
+                onChange={(e) => update({ actual: e.target.value })}
               />
             </label>
           )}
@@ -142,7 +149,10 @@ export function TaskForm({
         {!task && (
           <label>
             重複
-            <select value={freq} onChange={(e) => setFreq(e.target.value)}>
+            <select
+              value={freq}
+              onChange={(e) => update({ freq: e.target.value })}
+            >
               <option value="">單次</option>
               <option value="DAILY">每日</option>
               <option value="WEEKLY">每週</option>
@@ -160,12 +170,20 @@ export function TaskForm({
                 min="1"
                 max={freq === "DAILY" ? 365 : freq === "WEEKLY" ? 104 : 120}
                 required
-                defaultValue="1"
+                value={interval}
+                onChange={(e) => update({ interval: e.target.value })}
               />
             </label>
             <label>
               截止日（含）
-              <input name="until" type="date" min={date} max={max} />
+              <input
+                name="until"
+                type="date"
+                value={until}
+                onChange={(e) => update({ until: e.target.value })}
+                min={date}
+                max={max}
+              />
             </label>
             {freq === "WEEKLY" &&
               weekdays.map((day, i) => (
@@ -173,7 +191,14 @@ export function TaskForm({
                   <input
                     type="checkbox"
                     name="day"
-                    defaultChecked={weekday(date) === i}
+                    checked={days.includes(day)}
+                    onChange={(e) =>
+                      update({
+                        days: weekdays.filter((d) =>
+                          d === day ? e.target.checked : days.includes(d),
+                        ),
+                      })
+                    }
                     value={day}
                   />
                   {"一二三四五六日"[i]}
@@ -182,7 +207,11 @@ export function TaskForm({
             {freq === "MONTHLY" && (
               <label>
                 每月
-                <select name="day" defaultValue={+date.slice(8)}>
+                <select
+                  name="day"
+                  value={monthDay}
+                  onChange={(e) => update({ monthDay: e.target.value })}
+                >
                   {Array.from({ length: 31 }, (_, i) => (
                     <option key={i}>{i + 1}</option>
                   ))}
@@ -211,8 +240,18 @@ export function TaskForm({
                 disabled={locked}
                 onClick={() =>
                   run(() => {
-                    bridge.commit(rev, change(plan, task, { type: "copy" }));
-                    close();
+                    const dirty =
+                      title !== task.title ||
+                      date !== task.date ||
+                      slot !== task.slot ||
+                      est !== (task.est?.toString() ?? "") ||
+                      actual !== (task.actual?.toString() ?? "");
+                    if (dirty && !confirm("捨棄未儲存的修改並複製原任務？"))
+                      return;
+                    bridge.commitTask(
+                      rev,
+                      change(plan, task, { type: "copy" }),
+                    );
                   })
                 }
               >
@@ -224,11 +263,10 @@ export function TaskForm({
                 onClick={() =>
                   run(() => {
                     if (confirm("刪除「" + task.title + "」及完整子清單？")) {
-                      bridge.commit(
+                      bridge.commitTask(
                         rev,
                         change(plan, task, { type: "delete" }),
                       );
-                      close();
                     }
                   })
                 }

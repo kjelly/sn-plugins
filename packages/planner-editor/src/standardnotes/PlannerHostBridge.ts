@@ -1,3 +1,4 @@
+import type { TaskDraft } from "../tasks";
 import { parse, type Plan } from "../document";
 import type { EditorKitDelegate } from "./AndroidCompatibleEditorKit";
 
@@ -23,6 +24,12 @@ export type EditorKitFactory = (
     coallesedSavingDelay: number;
   },
 ) => Kit;
+// Form input survives plan replacement but is never part of a host save,
+// undo snapshot, or Source conflict.
+type FormDrafts = {
+  task?: TaskDraft;
+  setup?: { year: string; zone: string };
+};
 type Session = {
   id: string;
   plan: Plan;
@@ -33,9 +40,28 @@ type Session = {
   undo: string[];
   redo: string[];
   merged?: string;
+  forms: FormDrafts;
 };
-function session(id: string, text: string, locked: boolean): Session {
-  return { id, plan: parse(text), locked, status: "idle", undo: [], redo: [] };
+function hasLocalText(s: Session) {
+  return (
+    s.source !== undefined || s.status === "error" || s.remote !== undefined
+  );
+}
+function session(
+  id: string,
+  text: string,
+  locked: boolean,
+  forms: FormDrafts = {},
+): Session {
+  return {
+    id,
+    forms,
+    plan: parse(text),
+    locked,
+    status: "idle",
+    undo: [],
+    redo: [],
+  };
 }
 export class PlannerHostBridge {
   private kit?: Kit;
@@ -59,6 +85,7 @@ export class PlannerHostBridge {
     this.disposed = true;
     this.kit?.dispose?.();
     this.drafts.clear();
+    if (this.current) this.current.forms = {};
   }
   private refresh() {
     this.revision++;
@@ -93,25 +120,15 @@ export class PlannerHostBridge {
     )
       return;
     if (s?.id !== id) {
-      if (
-        s &&
-        (s.source !== undefined ||
-          s.status === "error" ||
-          s.remote !== undefined)
-      )
+      if (s && (s.forms.task || s.forms.setup || hasLocalText(s)))
         this.drafts.set(s.id, s);
       s = this.drafts.get(id);
       this.drafts.delete(id);
     }
     if (!s) s = session(id, text, locked);
     else if (text !== s.plan.text || s.remote !== undefined) {
-      if (
-        s.source !== undefined ||
-        s.status === "error" ||
-        s.remote !== undefined
-      )
-        s.remote = text;
-      else s = session(id, text, locked);
+      if (hasLocalText(s)) s.remote = text;
+      else s = session(id, text, locked, s.forms);
     }
     s.locked = locked;
     this.current = s;
@@ -129,6 +146,20 @@ export class PlannerHostBridge {
     )
       throw Error("筆記已變更或鎖定，請重新確認");
     return s;
+  }
+  // Local form state can be reviewed or cancelled while locked. Only
+  // commit() can write to the note, with the full revision and lock guard.
+  editForms(rev: number, patch: FormDrafts) {
+    if (this.disposed || !this.current || rev !== this.revision) return;
+    this.current.forms = { ...this.current.forms, ...patch };
+    this.notify();
+  }
+  commitTask(rev: number, text: string) {
+    const s = this.guard(rev);
+    this.commit(rev, text);
+    // A failed transport still owns the complete local plan for retry.
+    s.forms.task = undefined;
+    this.notify();
   }
   draft(rev: number, text?: string) {
     const s = this.guard(rev);
@@ -173,6 +204,7 @@ export class PlannerHostBridge {
     if (s.undo.length > 50) s.undo.shift();
     s.redo = [];
     s.source = undefined;
+    if (source && next.year && !next.errors.length) s.forms.setup = undefined;
     s.plan = next;
     this.send(s);
   }
@@ -188,7 +220,7 @@ export class PlannerHostBridge {
   resolve(rev: number, merged?: string) {
     const s = this.guard(rev, true);
     const external = s.remote!;
-    this.current = session(s.id, external, false);
+    this.current = session(s.id, external, false, s.forms);
     if (merged !== undefined && merged !== external)
       this.commit(rev, merged, true);
     else this.refresh();

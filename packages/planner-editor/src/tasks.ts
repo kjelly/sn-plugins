@@ -15,6 +15,29 @@ export type Task = {
   est?: number;
   actual?: number;
 };
+export type TaskSelection = {
+  date: string;
+  slot: string;
+  task?: Task;
+};
+export function createTaskDraft(plan: Plan, { date, slot, task }: TaskSelection) {
+  return {
+    plan,
+    task,
+    date,
+    slot,
+    title: task?.title ?? "",
+    est: task?.est?.toString() ?? "",
+    actual: task?.actual?.toString() ?? "",
+    freq: "",
+    interval: "1",
+    until: "",
+    days: undefined as string[] | undefined,
+    monthDay: "",
+  };
+}
+export type TaskDraft = ReturnType<typeof createTaskDraft>;
+
 function project(base: Entry, on: string, exception?: Entry): Task {
   const f = base.f,
     ex = exception?.f;

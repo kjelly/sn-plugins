@@ -4,7 +4,7 @@ import {
   type HostNote,
 } from "../src/standardnotes/PlannerHostBridge";
 import { template } from "../src/document";
-import { addTask } from "../src/tasks";
+import { addTask, createTaskDraft } from "../src/tasks";
 
 const base = template("2030", "Etc/UTC");
 function setup() {
@@ -119,4 +119,50 @@ test("invalid structured changes are atomic and Source can repair them", () => {
   expect(() => b.commit(b.revision, base)).toThrow();
   b.commit(b.revision, base, true);
   expect(b.current?.plan.errors).toEqual([]);
+});
+
+test("late form callbacks cannot replace another draft or bypass lock and revision guards", () => {
+  const { bridge: b, receive, saves } = setup();
+  const fields = { slot: "AM", date: "2030-01-01" };
+  const a = { ...createTaskDraft(b.current!.plan, fields), title: "A" };
+  const rev = b.revision;
+  b.editForms(rev, { task: a });
+  const text = addTask(a.plan, "once", a.title, fields);
+  receive(base, "b");
+  const other = { ...createTaskDraft(b.current!.plan, fields), title: "B" };
+  b.editForms(b.revision, { task: other });
+  b.editForms(rev, { task: undefined });
+  expect(() => b.commitTask(rev, text)).toThrow();
+  expect(b.current!.forms.task?.title).toBe("B");
+  receive(base, "a", true);
+  expect(() => b.commitTask(b.revision, text)).toThrow();
+  receive(base);
+  expect(() => b.commitTask(rev, text)).toThrow();
+  expect(() => b.commitTask(b.revision, "invalid")).toThrow();
+  expect(b.current!.forms.task?.title).toBe("A");
+  expect(saves).toHaveLength(0);
+  b.commitTask(b.revision, text);
+  expect(b.current!.forms.task).toBeUndefined();
+  expect(saves.map((n) => n.uuid)).toEqual(["a"]);
+  receive(base, "b");
+  expect(b.current!.forms.task?.title).toBe("B");
+  b.dispose();
+  expect(b.current!.forms.task).toBeUndefined();
+});
+
+test("a failed task send retries the local plan exactly once without duplicating the task", () => {
+  const { bridge: b, saves, failure } = setup();
+  const fields = { slot: "PM", date: "2030-02-01" };
+  const task = { ...createTaskDraft(b.current!.plan, fields), title: "離線" };
+  b.editForms(b.revision, { task });
+  const text = addTask(task.plan, "once", task.title, fields);
+  failure(true);
+  b.commitTask(b.revision, text);
+  expect(b.current!.status).toBe("error");
+  expect(b.current!.plan.text).toBe(text);
+  expect(b.current!.forms.task).toBeUndefined();
+  failure(false);
+  b.retry(b.revision);
+  b.retry(b.revision);
+  expect(saves.map((n) => n.content?.text)).toEqual([text]);
 });
