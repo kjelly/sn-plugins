@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { Plan, Entry } from "./document";
-import { addDays, inYear, monday, slots } from "./calendar";
 import {
-  Frequency,
-  GoalChoice,
-  Priority,
-  values,
-  scheduleFields,
-} from "./Fields";
+  addDays,
+  inYear,
+  monday,
+  slots,
+  weekday,
+  weekdays,
+  type Fields,
+} from "./calendar";
+import { drop, merged, typed, withDraft, type Draft } from "./draft";
+import { GoalChoice, Priority } from "./Fields";
 import { occurrences, splitRule, transfer, type Preview } from "./schedule";
-import { Annual, Goals, Review } from "./Review";
+import { Annual, Goals, Overlap, Review } from "./Review";
 import { carry } from "./carry";
 import { week } from "./tasks";
 import type { Props } from "./Source";
@@ -27,11 +30,40 @@ type Batch = {
   run: Props["run"];
   plan: Plan;
   date: string;
-  preview: (result: Preview) => void;
+  // A confirmed batch may clear the draft of the record it was built from.
+  preview: (result: Preview, done?: () => void) => void;
 };
 
-function Rules({ plan, date, preview, run }: Batch) {
-  const [id, setId] = useState(() => plan.rules.keys().next().value ?? "");
+export type RuleDraft = Draft & { id: string };
+export type RuleDrafts = Record<string, RuleDraft>;
+const ruleNames: Record<string, string> = {
+  title: "規則名稱",
+  slot: "時段",
+  est: "預估分鐘",
+  goal: "關聯目標",
+  priority: "優先順序",
+  freq: "重複",
+  interval: "間隔",
+  until: "截止日",
+  byday: "星期",
+  bymonthday: "每月日期",
+};
+
+function Rules({
+  plan,
+  date,
+  preview,
+  run,
+  drafts,
+  update,
+}: Batch & {
+  drafts?: RuleDrafts;
+  update: (id: string, draft?: RuleDraft) => void;
+}) {
+  const [id, setId] = useState(() => {
+    const drafted = Object.keys(drafts ?? {}).find((k) => plan.rules.has(k));
+    return drafted ?? plan.rules.keys().next().value ?? "";
+  });
   const entry = plan.rules.get(id);
   if (!entry) return <p>尚無循環規則。新增任務時可設定重複頻率。</p>;
   return (
@@ -53,6 +85,8 @@ function Rules({ plan, date, preview, run }: Batch) {
         rule={entry}
         date={date}
         preview={preview}
+        draft={drafts?.[id]}
+        update={(draft) => update(id, draft)}
       />
     </>
   );
@@ -63,16 +97,40 @@ function RuleEditor({
   date,
   preview,
   run,
-}: Batch & { rule: Entry }) {
+  draft,
+  update,
+}: Batch & {
+  rule: Entry;
+  draft?: RuleDraft;
+  update: (draft?: RuleDraft) => void;
+}) {
   const f = rule.f;
   const dates = occurrences(plan, f);
-  const [cut, setCut] = useState(
+  const [chosen, setChosen] = useState(
     () => dates.find((d) => d >= date) ?? dates[dates.length - 1],
   );
-  const [freq, setFreq] = useState(f.freq);
+  // A remote change can drop the chosen occurrence; previews then use the
+  // first date the rule still has instead of a date it no longer covers.
+  const cut = dates.includes(chosen)
+    ? chosen
+    : (dates.find((d) => d >= date) ?? dates[dates.length - 1]);
   const history = [...plan.exceptions.values()]
     .filter((e) => e.f.rule === f.id)
     .sort((a, b) => a.f.on.localeCompare(b.f.on));
+  const current: Fields = { ...f, title: rule.title };
+  const kept: RuleDraft = draft ?? { id: f.id, values: {}, base: {} };
+  const { values: fields, conflicts } = merged(current, kept);
+  const edit = (name: string, value: string) =>
+    update(typed(kept, current, name, value));
+  const freq = fields.freq || f.freq;
+  const byday =
+    freq === "WEEKLY"
+      ? fields.byday ||
+        // Unchecking every day must not bring the default day back.
+        ("byday" in kept.values ? "" : weekdays[weekday(cut)])
+      : "";
+  const bymonthday =
+    freq === "MONTHLY" ? fields.bymonthday || String(+cut.slice(8)) : "";
   return (
     <>
       <p>
@@ -100,29 +158,43 @@ function RuleEditor({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            const data = new FormData(e.currentTarget);
-            run(() =>
+            run(() => {
+              if (conflicts.length)
+                throw Error(
+                  "外部變更尚未確認：" +
+                    conflicts.map((k) => ruleNames[k] ?? k).join("、"),
+                );
               preview(
                 splitRule(plan, rule, cut, {
-                  title: String(data.get("title")),
+                  title: fields.title ?? "",
                   fields: {
-                    ...values(data, [
-                      "goal",
-                      "priority",
-                      "slot",
-                      "est",
-                      "until",
-                    ]),
-                    ...scheduleFields(data, cut, freq, f),
+                    goal: fields.goal ?? "",
+                    priority: fields.priority ?? "",
+                    slot: fields.slot ?? "",
+                    est: fields.est ?? "",
+                    until: fields.until ?? "",
+                    freq,
+                    interval: fields.interval ?? "1",
+                    anchor:
+                      f.freq === freq && f.interval === fields.interval
+                        ? f.anchor
+                        : freq === "WEEKLY"
+                          ? monday(cut)
+                          : freq === "MONTHLY"
+                            ? cut.slice(0, 8) + "01"
+                            : cut,
+                    byday,
+                    bymonthday,
                   },
                 }),
-              ),
-            );
+                () => update(undefined),
+              );
+            });
           }}
         >
           <label>
             從原定日開始
-            <select value={cut} onChange={(e) => setCut(e.target.value)}>
+            <select value={cut} onChange={(e) => setChosen(e.target.value)}>
               {dates.map((d) => (
                 <option key={d}>{d}</option>
               ))}
@@ -130,12 +202,19 @@ function RuleEditor({
           </label>
           <label>
             規則名稱
-            <input name="title" required defaultValue={rule.title} />
+            <input
+              required
+              value={fields.title ?? ""}
+              onChange={(e) => edit("title", e.target.value)}
+            />
           </label>
           <div className="bar">
             <label>
               時段
-              <select name="slot" defaultValue={f.slot}>
+              <select
+                value={fields.slot ?? ""}
+                onChange={(e) => edit("slot", e.target.value)}
+              >
                 {slots.map((s) => (
                   <option key={s}>{s}</option>
                 ))}
@@ -143,17 +222,97 @@ function RuleEditor({
             </label>
             <label>
               預估分鐘
-              <input name="est" type="number" min="0" defaultValue={f.est} />
+              <input
+                type="number"
+                min="0"
+                value={fields.est ?? ""}
+                onChange={(e) => edit("est", e.target.value)}
+              />
             </label>
-            <GoalChoice plan={plan} fields={f} />
-            <Priority fields={f} />
+            <GoalChoice
+              plan={plan}
+              fields={fields}
+              onChange={(goal) => edit("goal", goal)}
+            />
+            <Priority
+              fields={fields}
+              onChange={(priority) => edit("priority", priority)}
+            />
           </div>
-          <Frequency
-            date={cut}
-            year={plan.year}
-            freq={freq}
-            setFreq={setFreq}
-            fields={f}
+          <label>
+            重複
+            <select value={freq} onChange={(e) => edit("freq", e.target.value)}>
+              <option value="DAILY">每日</option>
+              <option value="WEEKLY">每週</option>
+              <option value="MONTHLY">每月</option>
+            </select>
+          </label>
+          <fieldset>
+            <label>
+              間隔
+              <input
+                type="number"
+                min="1"
+                max={freq === "DAILY" ? 365 : freq === "WEEKLY" ? 104 : 120}
+                required
+                value={fields.interval ?? "1"}
+                onChange={(e) => edit("interval", e.target.value)}
+              />
+            </label>
+            <label>
+              截止日（含）
+              <input
+                type="date"
+                min={cut}
+                max={plan.year + "-12-31"}
+                value={fields.until ?? ""}
+                onChange={(e) => edit("until", e.target.value)}
+              />
+            </label>
+            {freq === "WEEKLY" &&
+              weekdays.map((day, i) => (
+                <label key={day}>
+                  <input
+                    type="checkbox"
+                    checked={byday.split(",").includes(day)}
+                    onChange={(e) =>
+                      edit(
+                        "byday",
+                        weekdays
+                          .filter((d) =>
+                            d === day
+                              ? e.target.checked
+                              : byday.split(",").includes(d),
+                          )
+                          .join(","),
+                      )
+                    }
+                  />
+                  {"一二三四五六日"[i]}
+                </label>
+              ))}
+            {freq === "MONTHLY" && (
+              <label>
+                每月
+                <select
+                  value={bymonthday}
+                  onChange={(e) => edit("bymonthday", e.target.value)}
+                >
+                  {Array.from({ length: 31 }, (_, i) => (
+                    <option key={i} value={String(i + 1)}>
+                      {i + 1}
+                    </option>
+                  ))}
+                  <option value="-1">月底</option>
+                </select>
+              </label>
+            )}
+          </fieldset>
+          <Overlap
+            external={current}
+            conflicts={conflicts}
+            labels={ruleNames}
+            adopt={(name) => update(drop(kept, name))}
           />
           <div className="bar">
             <button className="primary">預覽本次及未來</button>
@@ -320,12 +479,14 @@ export function Panel({
   const { plan, locked, forms } = bridge.current!;
   const [result, preview] = useState<Preview>();
   const [message, error] = useState("");
+  const apply = useRef<() => void>(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
   // A newer plan makes a prepared batch stale: keep the typed form, drop it.
   useEffect(() => {
+    apply.current = undefined;
     preview(undefined);
   }, [rev]);
   function run(fn: () => void) {
@@ -342,7 +503,14 @@ export function Panel({
       done?.();
       close();
     });
-  const batch = { plan, date, preview };
+  const batch = {
+    plan,
+    date,
+    preview: (result: Preview, done?: () => void) => {
+      apply.current = done;
+      preview(result);
+    },
+  };
   return (
     <dialog className="panel" ref={dialog} aria-label={tool} onCancel={close}>
       <div className="bar">
@@ -368,8 +536,12 @@ export function Panel({
             plan={plan}
             locked={locked}
             save={save}
-            draft={forms.goal}
-            update={(goal) => bridge.editForms(bridge.revision, { goal })}
+            drafts={forms.goals}
+            update={(id, goal) =>
+              bridge.editForms(bridge.revision, {
+                goals: withDraft(bridge.current!.forms.goals, id, goal),
+              })
+            }
           />
         )}
         {tool === "週回顧" && (
@@ -378,12 +550,27 @@ export function Panel({
             locked={locked}
             date={date}
             save={save}
-            draft={forms.week}
-            update={(week) => bridge.editForms(bridge.revision, { week })}
+            drafts={forms.weeks}
+            update={(start, week) =>
+              bridge.editForms(bridge.revision, {
+                weeks: withDraft(bridge.current!.forms.weeks, start, week),
+              })
+            }
           />
         )}
         {tool === "待移轉" && <Transfer {...batch} run={run} />}
-        {tool === "規則管理" && <Rules {...batch} run={run} />}
+        {tool === "規則管理" && (
+          <Rules
+            {...batch}
+            run={run}
+            drafts={forms.rules}
+            update={(id, rule) =>
+              bridge.editForms(bridge.revision, {
+                rules: withDraft(bridge.current!.forms.rules, id, rule),
+              })
+            }
+          />
+        )}
       </div>
       {result && (
         <>
@@ -397,11 +584,18 @@ export function Panel({
             <summary>核對套用後原文</summary>
             <textarea readOnly value={result.text} />
           </details>
-          <button onClick={() => preview(undefined)}>返回修改</button>
+          <button
+            onClick={() => {
+              apply.current = undefined;
+              preview(undefined);
+            }}
+          >
+            返回修改
+          </button>
           <button
             className="primary"
             disabled={locked}
-            onClick={() => save(() => result.text)}
+            onClick={() => save(() => result.text, apply.current)}
           >
             確認套用
           </button>

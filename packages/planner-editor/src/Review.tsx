@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { monday, type Fields } from "./calendar";
 import type { Plan } from "./document";
+import { drop, merged, trimmed, typed, type Draft } from "./draft";
 import { GoalChoice, Priority } from "./Fields";
 import { goalLabels, weekLabels } from "./relations";
 import { balanceLabel, load, overview, progress, saveRecord } from "./records";
@@ -66,41 +67,6 @@ type EditorProps = {
   save: (produce: () => string, done?: () => void) => void;
 };
 
-// A panel edit keeps the value the note had when typing began, so a remote
-// change to the same field is reported instead of silently overwritten.
-export type Draft = { values: Fields; base: Fields };
-
-function typed<T extends Draft>(
-  draft: T,
-  current: Fields,
-  name: string,
-  value: string,
-): T {
-  return {
-    ...draft,
-    values: { ...draft.values, [name]: value },
-    base: { ...draft.base, [name]: draft.base[name] ?? current[name] ?? "" },
-  };
-}
-function drop<T extends Draft>(draft: T, name: string): T {
-  const values = { ...draft.values };
-  const base = { ...draft.base };
-  delete values[name];
-  delete base[name];
-  return { ...draft, values, base };
-}
-function merged(current: Fields, draft: Draft) {
-  return {
-    values: { ...current, ...draft.values },
-    conflicts: Object.keys(draft.values).filter(
-      (k) =>
-        draft.values[k] !== (current[k] ?? "") &&
-        (draft.base[k] ?? "") !== (current[k] ?? ""),
-    ),
-  };
-}
-const trimmed = (fields: Fields, keys: string[]) =>
-  Object.fromEntries(keys.map((k) => [k, (fields[k] ?? "").trim()]));
 const goalNames: Record<string, string> = {
   title: "目標名稱",
   period: "期間",
@@ -115,7 +81,7 @@ const weekNames: Record<string, string> = {
   goal: "關聯目標",
   priority: "優先順序",
 };
-function Overlap({
+export function Overlap({
   external,
   conflicts,
   labels,
@@ -164,19 +130,19 @@ function Details({
 }
 
 export type GoalDraft = Draft & { id: string };
+export type GoalDrafts = Record<string, GoalDraft>;
 export function Goals({
   plan,
   locked,
   save,
-  draft,
+  drafts,
   update,
 }: EditorProps & {
-  draft?: GoalDraft;
-  update: (draft?: GoalDraft) => void;
+  drafts?: GoalDrafts;
+  update: (id: string, draft?: GoalDraft) => void;
 }) {
-  const [id, setId] = useState(draft?.id ?? "");
-  const kept: GoalDraft =
-    draft?.id === id ? draft : { id, values: {}, base: {} };
+  const [id, setId] = useState(() => Object.keys(drafts ?? {})[0] ?? "");
+  const kept: GoalDraft = drafts?.[id] ?? { id, values: {}, base: {} };
   const entry = plan.goals.get(id),
     f = entry?.f;
   const info = entry && plan.records.get(entry);
@@ -189,7 +155,7 @@ export function Goals({
   };
   const { values: fields, conflicts } = merged(current, kept);
   const edit = (name: string, value: string) =>
-    update(typed(kept, current, name, value));
+    update(id, typed(kept, current, name, value));
   const periods = [
     plan.year,
     ...[1, 2, 3, 4].map((q) => plan.year + "-Q" + q),
@@ -233,7 +199,7 @@ export function Goals({
                 trimmed(fields, goalLabels),
               );
             },
-            () => update(undefined),
+            () => update(id, undefined),
           );
         }}
       >
@@ -307,7 +273,7 @@ export function Goals({
           external={current}
           conflicts={conflicts}
           labels={goalNames}
-          adopt={(name) => update(drop(kept, name))}
+          adopt={(name) => update(id, drop(kept, name))}
         />
         <button className="primary" disabled={locked}>
           儲存目標
@@ -323,26 +289,29 @@ export type WeekDraft = Draft & {
   start: string;
   snapshot: boolean;
 };
+export type WeekDrafts = Record<string, WeekDraft>;
 export function Review({
   plan,
   locked,
   save,
   date,
-  draft,
+  drafts,
   update,
 }: EditorProps & {
   date: string;
-  draft?: WeekDraft;
-  update: (draft?: WeekDraft) => void;
+  drafts?: WeekDrafts;
+  update: (start: string, draft?: WeekDraft) => void;
 }) {
   const start = monday(date);
   const record = plan.weeks.get(start);
   const info = record && plan.records.get(record);
   const s = load(plan, date);
-  const kept: WeekDraft =
-    draft?.start === start
-      ? draft
-      : { start, values: {}, base: {}, snapshot: false };
+  const kept: WeekDraft = drafts?.[start] ?? {
+    start,
+    values: {},
+    base: {},
+    snapshot: false,
+  };
   const current: Fields = {
     ...record?.f,
     title: record?.title ?? "",
@@ -352,7 +321,7 @@ export function Review({
   };
   const { values: fields, conflicts } = merged(current, kept);
   const edit = (name: string, v: string) =>
-    update(typed(kept, current, name, v));
+    update(start, typed(kept, current, name, v));
   const capacity = fields.capacity ?? "";
   return (
     <form
@@ -374,7 +343,7 @@ export function Review({
               kept.snapshot,
             );
           },
-          () => update(undefined),
+          () => update(start, undefined),
         );
       }}
     >
@@ -421,7 +390,9 @@ export function Review({
           type="checkbox"
           name="snapshot"
           checked={kept.snapshot}
-          onChange={(e) => update({ ...kept, snapshot: e.target.checked })}
+          onChange={(e) =>
+            update(start, { ...kept, snapshot: e.target.checked })
+          }
         />
         另存本週統計快照
       </label>
@@ -429,7 +400,7 @@ export function Review({
         external={current}
         conflicts={conflicts}
         labels={weekNames}
-        adopt={(name) => update(drop(kept, name))}
+        adopt={(name) => update(start, drop(kept, name))}
       />
       <button className="primary" disabled={locked}>
         儲存週回顧

@@ -206,25 +206,40 @@ test("panel and review drafts follow the note without writing it", () => {
     base: { 實際成果: "待填寫" },
     snapshot: false,
   };
+  const nextWeek = {
+    start: "2030-01-14",
+    values: { 實際成果: "完成三章" },
+    base: {},
+    snapshot: false,
+  };
   const goal = { id: "g1", values: { current: "3" }, base: { current: "0" } };
+  const rule = { id: "r1", values: { est: "45" }, base: { est: "30" } };
   b.editForms(b.revision, {
     panel: { tool: "週回顧", date: "2030-01-07" },
-    goal,
-    week,
+    goals: { g1: goal },
+    weeks: { "2030-01-07": week, "2030-01-14": nextWeek },
+    rules: { r1: rule },
   });
   const remote = sample.replace("回顧:待填寫", "回顧:待補");
   receive(remote);
-  expect(b.current!.forms.week).toEqual(week);
+  expect(b.current!.forms.weeks).toEqual({
+    "2030-01-07": week,
+    "2030-01-14": nextWeek,
+  });
   receive(remote, "a", true);
   expect(b.current!.forms.panel).toEqual({
     tool: "週回顧",
     date: "2030-01-07",
   });
   receive(base, "b");
-  expect(b.current!.forms.week).toBeUndefined();
+  expect(b.current!.forms.weeks).toBeUndefined();
   receive(remote);
-  expect(b.current!.forms.week).toEqual(week);
-  expect(b.current!.forms.goal).toEqual(goal);
+  expect(b.current!.forms.weeks).toEqual({
+    "2030-01-07": week,
+    "2030-01-14": nextWeek,
+  });
+  expect(b.current!.forms.goals).toEqual({ g1: goal });
+  expect(b.current!.forms.rules).toEqual({ r1: rule });
   expect(b.current!.forms.panel?.tool).toBe("週回顧");
   expect(b.current!.plan.text).toBe(remote);
   expect(saves).toHaveLength(0);

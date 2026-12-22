@@ -122,8 +122,9 @@ function App() {
             ? "版本衝突"
             : source !== undefined ||
                 taskDraft ||
-                s.forms.goal ||
-                s.forms.week ||
+                s.forms.goals ||
+                s.forms.weeks ||
+                s.forms.rules ||
                 (setup && !plan.year)
               ? "草稿未儲存"
               : status === "error"

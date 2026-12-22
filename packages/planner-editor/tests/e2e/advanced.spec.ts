@@ -222,3 +222,97 @@ test("merges goal and review drafts with remote edits instead of restoring them"
   await expect(dialog).toHaveCount(0);
   await expect(host).toHaveValue(/實際成果[:：]遠端完成三章/);
 });
+
+test("merges untouched rule fields with remote edits and blocks conflicting rule changes", async ({
+  page,
+}) => {
+  const { button, dialog, host } = await open(page);
+  const saves = () =>
+    page.evaluate(() => window.__SN_MOCK_HOST__.getSaveCount());
+  const blocked = dialog
+    .getByRole("alert")
+    .filter({ hasText: "外部變更尚未確認" });
+
+  await button("規則管理").click();
+  await expect(dialog.getByLabel("預估分鐘")).toHaveValue("30");
+  await dialog.getByLabel("預估分鐘").fill("45");
+  const remote = sample.replace(";slot=AM;", ";slot=PM;");
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    remote,
+  );
+  await expect(host).toHaveValue(remote);
+  await expect(dialog.getByLabel("預估分鐘")).toHaveValue("45");
+  await expect(dialog.getByLabel("時段")).toHaveValue("PM");
+  await expect(dialog.getByText("以下欄位已在外部變更")).toHaveCount(0);
+  await button("預覽本次及未來").click();
+  await expect(host).toHaveValue(remote);
+  await button("確認套用").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(host).toHaveValue(/slot=PM/);
+  await expect(host).toHaveValue(/est=45/);
+
+  await button("規則管理").click();
+  await dialog.getByLabel("預估分鐘").fill("50");
+  const later = (await host.inputValue()).replace("est=45", "est=60");
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    later,
+  );
+  await expect(host).toHaveValue(later);
+  await expect(dialog.getByLabel("預估分鐘")).toHaveValue("50");
+  await expect(dialog.getByText("以下欄位已在外部變更")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: /採用外部預估分鐘「60」/ }),
+  ).toBeVisible();
+  const unsaved = await saves();
+  await button("預覽本次及未來").click();
+  await expect(blocked).toBeVisible();
+  expect(await saves()).toBe(unsaved);
+  await expect(host).toHaveValue(later);
+  await dialog.getByRole("button", { name: /採用外部預估分鐘/ }).click();
+  await expect(dialog.getByLabel("預估分鐘")).toHaveValue("60");
+  await button("預覽本次及未來").click();
+  await expect(host).toHaveValue(later);
+  await button("確認套用").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(host).toHaveValue(/est=60/);
+  await expect(host).toHaveValue(/slot=PM/);
+});
+
+test("keeps drafts for every goal and week while switching between them", async ({
+  page,
+}) => {
+  const { frame, button, dialog } = await open(page);
+  const saves = () =>
+    page.evaluate(() => window.__SN_MOCK_HOST__.getSaveCount());
+
+  await button("目標管理").click();
+  await dialog.getByLabel("選擇目標").selectOption("g1");
+  await dialog.getByLabel("方法", { exact: true }).fill("自訂方法");
+  await dialog.getByLabel("選擇目標").selectOption("");
+  await dialog.getByLabel("目標名稱").fill("新目標");
+  await dialog.getByLabel("選擇目標").selectOption("g1");
+  await expect(dialog.getByLabel("方法", { exact: true })).toHaveValue(
+    "自訂方法",
+  );
+  await dialog.getByLabel("選擇目標").selectOption("");
+  await expect(dialog.getByLabel("目標名稱")).toHaveValue("新目標");
+  await button("關閉").click();
+
+  await button("週回顧").click();
+  await dialog.getByLabel("實際成果").fill("第一週");
+  await button("關閉").click();
+  await frame.getByLabel("指定日期").fill("2030-01-14");
+  await button("週回顧").click();
+  await dialog.getByLabel("實際成果").fill("第二週");
+  await button("關閉").click();
+  await frame.getByLabel("指定日期").fill("2030-01-07");
+  await button("週回顧").click();
+  await expect(dialog.getByLabel("實際成果")).toHaveValue("第一週");
+  await button("關閉").click();
+  await frame.getByLabel("指定日期").fill("2030-01-14");
+  await button("週回顧").click();
+  await expect(dialog.getByLabel("實際成果")).toHaveValue("第二週");
+  expect(await saves()).toBe(0);
+});
