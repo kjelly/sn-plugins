@@ -277,6 +277,7 @@ test.describe("Writing mode stability contract", () => {
 
     await host.setNote("Link text\n", "writing-mark-link", false);
     const paragraph = editor.writingEditor.locator("p").first();
+    await expect(paragraph).toHaveText("Link text");
     const dialog = editor.frame.getByRole("dialog", { name: "Insert link" });
     const input = dialog.locator("#link-dialog-url");
     await selectContents(paragraph);
@@ -327,6 +328,7 @@ test.describe("Writing mode stability contract", () => {
 
     await host.setNote("Rich target\n", "writing-paste-rich", false);
     paragraph = editor.writingEditor.locator("p").first();
+    await expect(paragraph).toHaveText("Rich target");
     await selectContents(paragraph);
     await pasteInto(paragraph, "Rich heading\nformatted", "<h2>Rich heading</h2><p><strong>formatted</strong></p>");
     await expect(editor.writingEditor.locator("h2")).toContainText("Rich heading");
@@ -336,6 +338,7 @@ test.describe("Writing mode stability contract", () => {
 
     await host.setNote("URL insertion\n", "writing-paste-url", false);
     paragraph = editor.writingEditor.locator("p").first();
+    await expect(paragraph).toHaveText("URL insertion");
     await placeCaretAt(paragraph, "end");
     await pasteInto(paragraph, "https://example.test/direct");
     await expect(editor.writingEditor.locator("a")).toHaveAttribute("href", "https://example.test/direct");
@@ -343,6 +346,7 @@ test.describe("Writing mode stability contract", () => {
 
     await host.setNote("Selected label\n", "writing-paste-selected-url", false);
     paragraph = editor.writingEditor.locator("p").first();
+    await expect(paragraph).toHaveText("Selected label");
     await selectContents(paragraph);
     await pasteInto(paragraph, "https://example.test/selected");
     await expect(editor.writingEditor.locator("a")).toContainText("Selected label");
@@ -366,6 +370,7 @@ test.describe("Writing mode stability contract", () => {
 
     await host.setNote("- [ ] Task URL target\n", "writing-paste-task-cursor-url", false);
     taskContent = editor.writingEditor.locator(".task-content").first();
+    await expect(taskContent).toHaveText("Task URL target");
     await placeCaretAt(taskContent, "end");
     await pasteInto(taskContent, "https://example.test/task-cursor");
     await expect(taskContent.locator("a")).toHaveAttribute("href", "https://example.test/task-cursor");
@@ -411,6 +416,7 @@ test.describe("Writing mode stability contract", () => {
 
     await host.setNote("Drag selection start\n\nDrag selection finish\n", "writing-selection-drag", false);
     const dragParagraphs = editor.writingEditor.locator("p");
+    await expect(dragParagraphs).toHaveText(["Drag selection start", "Drag selection finish"]);
     const startBox = await dragParagraphs.nth(0).boundingBox();
     const endBox = await dragParagraphs.nth(1).boundingBox();
     if (!startBox || !endBox) throw new Error("Expected paragraph geometry for drag selection");
