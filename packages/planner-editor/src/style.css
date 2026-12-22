@@ -239,3 +239,89 @@ dialog [role="alert"] {
   margin: 0 0 8px;
   width: 100%;
 }
+
+.tools {
+  margin-top: 10px;
+}
+.filters {
+  margin-bottom: 12px;
+}
+.filters select {
+  max-width: min(16rem, 100%);
+}
+.panel {
+  width: min(680px, 96vw);
+  overflow-wrap: anywhere;
+}
+.panel-body {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.panel-body[hidden] {
+  display: none;
+}
+.panel .close {
+  margin-left: auto;
+}
+.panel h3 {
+  margin: 12px 0;
+}
+.panel .bar {
+  margin-top: 6px;
+}
+.pairs,
+.months {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+.months {
+  gap: 8px;
+}
+.months button {
+  text-align: left;
+  padding: 14px;
+}
+.choices {
+  max-height: 40vh;
+  overflow: auto;
+  margin-block: 12px;
+}
+.choices label {
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.choices small {
+  margin-left: 1.5em;
+}
+details {
+  padding-block: 6px;
+}
+summary,
+article[draggable="true"] {
+  cursor: pointer;
+}
+article[draggable="true"]:active {
+  cursor: grab;
+}
+.panel li,
+dialog label {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .months,
+  .pairs {
+    grid-template-columns: 1fr;
+  }
+  .panel {
+    padding: 12px;
+  }
+  input[type="checkbox"] {
+    min-height: 0;
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+  }
+}

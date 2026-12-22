@@ -1,4 +1,6 @@
 import type { TaskDraft } from "../tasks";
+import type { RuleDrafts, Tool } from "../Tools";
+import type { GoalDrafts, WeekDrafts } from "../Review";
 import { parse, type Plan } from "../document";
 import type { EditorKitDelegate } from "./AndroidCompatibleEditorKit";
 
@@ -25,10 +27,16 @@ export type EditorKitFactory = (
   },
 ) => Kit;
 // Form input survives plan replacement but is never part of a host save,
-// undo snapshot, or Source conflict.
+// undo snapshot, or Source conflict. Panel drafts stay with the note while
+// remote edits, lock changes and note switches replace the session; one entry
+// per goal, week and rule keeps every edited record's input.
 type FormDrafts = {
   task?: TaskDraft;
   setup?: { year: string; zone: string };
+  panel?: { tool: Tool; date: string };
+  goals?: GoalDrafts;
+  weeks?: WeekDrafts;
+  rules?: RuleDrafts;
 };
 type Session = {
   id: string;
@@ -120,7 +128,16 @@ export class PlannerHostBridge {
     )
       return;
     if (s?.id !== id) {
-      if (s && (s.forms.task || s.forms.setup || hasLocalText(s)))
+      if (
+        s &&
+        (s.forms.task ||
+          s.forms.setup ||
+          s.forms.panel ||
+          s.forms.goals ||
+          s.forms.weeks ||
+          s.forms.rules ||
+          hasLocalText(s))
+      )
         this.drafts.set(s.id, s);
       s = this.drafts.get(id);
       this.drafts.delete(id);
@@ -198,7 +215,12 @@ export class PlannerHostBridge {
     if (text === s.plan.text) return;
     const next = parse(text);
     if (!source && (!next.year || next.errors.length)) {
-      throw Error(next.errors[0]?.message ?? "無法安全套用變更");
+      const issue = next.errors[0];
+      throw Error(
+        issue
+          ? "第 " + issue.line + " 行 " + issue.message
+          : "無法安全套用變更",
+      );
     }
     s.undo.push(s.plan.text);
     if (s.undo.length > 50) s.undo.shift();

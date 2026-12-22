@@ -1,12 +1,6 @@
 import { parse } from "../../src/document";
 import { expect, test, type Page } from "@playwright/test";
 
-declare global {
-  interface Window {
-    __SN_MOCK_HOST__: { setNote(text: string, uuid?: string): void };
-  }
-}
-
 async function switchNote(page: Page, uuid: string, text: string) {
   await page.evaluate(
     ({ uuid, text }) => {
@@ -88,7 +82,7 @@ test("keeps an unsaved task draft through lock and remote updates", async ({
   const host = page.locator("#note-text");
   const title = frame.getByLabel("名稱");
   const date = frame.getByLabel("日期", { exact: true });
-  const slot = frame.getByLabel("時段");
+  const slot = frame.getByRole("dialog").getByLabel("時段");
   const dialog = frame.getByRole("dialog", { name: "任務設定" });
   await frame.getByLabel("年度", { exact: true }).fill("2030");
   await button("預覽建立").click();
@@ -214,7 +208,7 @@ for (const transition of ["another note", "forced Source"]) {
     await frame.getByText("＋ 新增任務").click();
     await title.fill("A 草稿");
     await frame.getByLabel("日期", { exact: true }).fill("2030-01-07");
-    await frame.getByLabel("時段").selectOption("PM");
+    await frame.getByRole("dialog").getByLabel("時段").selectOption("PM");
     await frame.getByLabel("預估分鐘").fill("42");
     await frame.getByLabel("重複").selectOption("WEEKLY");
     await frame.getByLabel("間隔").fill("3");
@@ -232,7 +226,7 @@ for (const transition of ["another note", "forced Source"]) {
     await expect(frame.locator(".cell").first()).toBeVisible();
     await expect(title).toHaveValue("A 草稿");
     await expect(frame.getByLabel("生效日")).toHaveValue("2030-01-07");
-    await expect(frame.getByLabel("時段")).toHaveValue("PM");
+    await expect(frame.getByRole("dialog").getByLabel("時段")).toHaveValue("PM");
     await expect(frame.getByLabel("預估分鐘")).toHaveValue("42");
     await expect(frame.getByLabel("重複")).toHaveValue("WEEKLY");
     await expect(frame.getByLabel("間隔")).toHaveValue("3");
@@ -267,7 +261,7 @@ test("isolates add and edit drafts and clears them on cancel and save", async ({
 }) => {
   const { frame, host, text, title, button } = await openEdit(page);
   await frame.getByLabel("日期", { exact: true }).fill("2030-01-02");
-  await frame.getByLabel("時段").selectOption("EVENING");
+  await frame.getByRole("dialog").getByLabel("時段").selectOption("EVENING");
   await frame.getByLabel("預估分鐘").fill("0");
   await frame.getByLabel("實耗分鐘").fill("24");
   await switchNote(page, "note-b", text);

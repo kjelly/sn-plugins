@@ -4,7 +4,9 @@ import {
   type HostNote,
 } from "../src/standardnotes/PlannerHostBridge";
 import { template } from "../src/document";
-import { addTask, createTaskDraft } from "../src/tasks";
+import { sample } from "./sample";
+import { transfer } from "../src/schedule";
+import { addTask, createTaskDraft, week } from "../src/tasks";
 
 const base = template("2030", "Etc/UTC");
 function setup() {
@@ -165,4 +167,86 @@ test("a failed task send retries the local plan exactly once without duplicating
   b.retry(b.revision);
   b.retry(b.revision);
   expect(saves.map((n) => n.content?.text)).toEqual([text]);
+});
+
+test("batch preview is revision-bound and enters history once", () => {
+  const { bridge: b, receive, saves } = setup();
+  receive(sample);
+  const rev = b.revision;
+  const plan = b.current!.plan;
+  const date = "2030-01-07";
+  const items = week(plan, date)
+    .flatMap((d) => d.tasks)
+    .filter((t) => !t.done);
+  const next = transfer(plan, date, items, "2030-01-15", "PM");
+  expect(saves).toHaveLength(0);
+  b.commit(rev, next.text);
+  expect(() => b.commit(rev, next.text)).toThrow();
+  expect(saves).toHaveLength(1);
+  b.history(b.revision, "undo");
+  expect(b.current!.plan.text).toBe(sample);
+  b.history(b.revision, "redo");
+  expect(b.current!.plan.text).toBe(next.text);
+  const locked = b.revision;
+  receive(next.text, "a", true);
+  expect(() => b.commit(locked, sample)).toThrow();
+  receive(next.text);
+  b.draft(b.revision, "unsent");
+  receive(sample);
+  expect(() => b.commit(b.revision, next.text)).toThrow();
+  expect(saves).toHaveLength(3);
+});
+
+test("panel and review drafts follow the note without writing it", () => {
+  const { bridge: b, receive, saves } = setup();
+  receive(sample);
+  const week = {
+    start: "2030-01-07",
+    values: { 實際成果: "完成兩章" },
+    base: { 實際成果: "待填寫" },
+    snapshot: false,
+  };
+  const nextWeek = {
+    start: "2030-01-14",
+    values: { 實際成果: "完成三章" },
+    base: {},
+    snapshot: false,
+  };
+  const goal = { id: "g1", values: { current: "3" }, base: { current: "0" } };
+  const rule = {
+    id: "r1",
+    cut: "2030-01-09",
+    values: { est: "45" },
+    base: { est: "30" },
+  };
+  b.editForms(b.revision, {
+    panel: { tool: "週回顧", date: "2030-01-07" },
+    goals: { g1: goal },
+    weeks: { "2030-01-07": week, "2030-01-14": nextWeek },
+    rules: { r1: rule },
+  });
+  const remote = sample.replace("回顧：待填寫", "回顧：待補");
+  expect(remote).not.toBe(sample);
+  receive(remote);
+  expect(b.current!.forms.weeks).toEqual({
+    "2030-01-07": week,
+    "2030-01-14": nextWeek,
+  });
+  receive(remote, "a", true);
+  expect(b.current!.forms.panel).toEqual({
+    tool: "週回顧",
+    date: "2030-01-07",
+  });
+  receive(base, "b");
+  expect(b.current!.forms.weeks).toBeUndefined();
+  receive(remote);
+  expect(b.current!.forms.weeks).toEqual({
+    "2030-01-07": week,
+    "2030-01-14": nextWeek,
+  });
+  expect(b.current!.forms.goals).toEqual({ g1: goal });
+  expect(b.current!.forms.rules).toEqual({ r1: rule });
+  expect(b.current!.forms.panel?.tool).toBe("週回顧");
+  expect(b.current!.plan.text).toBe(remote);
+  expect(saves).toHaveLength(0);
 });

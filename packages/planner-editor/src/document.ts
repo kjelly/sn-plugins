@@ -1,4 +1,12 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
+import {
+  goalLabels,
+  weekLabels,
+  recordInfo,
+  validateRecord,
+  validateRelations,
+  type RecordInfo,
+} from "./relations";
+import { scan, items } from "./lists";
 import {
   occurs,
   slots,
@@ -12,7 +20,10 @@ export const sections = {
   rule: "固定任務規則",
   once: "單次任務",
   occ: "實例狀態與例外",
+  goal: "年度目標",
+  week: "週計畫",
 };
+const required = ["rule", "once", "occ"] as const;
 export type Kind = keyof typeof sections;
 export type Entry = {
   kind: Kind;
@@ -37,7 +48,7 @@ export function template(year: string, zone: string, original = "") {
         zone +
         " week-start=MO",
       "# " + year + " 年度計畫",
-      ...Object.values(sections).map((s) => "## " + s),
+      ...required.map((k) => "## " + sections[k]),
       "",
     ].join(nl + nl) + (original ? "## 原筆記" + nl + nl + original : "")
   );
@@ -58,6 +69,8 @@ function invalid(e: Entry, year: string) {
     if (f[k] && (!/^\d+$/.test(f[k]) || !Number.isSafeInteger(+f[k])))
       return k + " 須為非負整數";
   if (f.priority && !/^[123]$/.test(f.priority)) return "priority 須為 1–3";
+  if (kind !== "once" && f.depends) return "只有單次任務可設定 depends";
+  if (kind === "goal" || kind === "week") return validateRecord(e, year);
   if (f.completed && !validDate(f.completed)) return "完成日期無效";
   if (kind === "occ") {
     if (f.id || f.date || f.slot || f.freq || f.anchor)
@@ -118,7 +131,17 @@ export function parse(text: string) {
     scheduled = new Map<string, Entry[]>();
   const insert = new Map<Kind, number>();
   const ends = new Map<Kind, number>();
+  const goals = new Map<string, Entry>(),
+    weeks = new Map<string, Entry>();
+  const records = new Map<Entry, RecordInfo>();
+  const headings = new Map<string, number>();
+  const warnings: Diagnostic[] = [];
   const doc = {
+    goals,
+    weeks,
+    records,
+    headings,
+    warnings,
     text,
     year: "",
     zone: "",
@@ -131,7 +154,7 @@ export function parse(text: string) {
     insert,
     ends,
   };
-  const blocks = fromMarkdown(text).children;
+  const { blocks, runs } = scan(text);
   const headers = blocks.filter(
     (b) =>
       b.type === "blockquote" &&
@@ -165,12 +188,44 @@ export function parse(text: string) {
   }
   let kind: Kind | undefined;
   let open: Kind | undefined;
+  let weekHeading: string | undefined;
+  let info: RecordInfo | undefined;
+  function detail(
+    record: RecordInfo,
+    raw: string,
+    at: number,
+    line: number,
+    labels: string[],
+  ) {
+    const m = /^[-*+]\s+([^：:]+)[：:][ \t]*(.*)$/.exec(raw);
+    if (!m) return;
+    const [, name, value] = m;
+    if (name === "移轉明細") record.transfers.push(value);
+    if (name === "已存摘要") record.snapshots.push(value);
+    if (!labels.includes(name)) return;
+    if (record.details.has(name)) error(line, "重複欄位 " + name);
+    record.details.set(name, {
+      start: at + raw.length - value.length,
+      end: at + raw.length,
+      value,
+    });
+  }
   for (const block of blocks) {
     const pos = block.position!;
     if (block.type === "heading") {
       if (block.depth <= 2 && open && !ends.has(open))
         ends.set(open, pos.start.offset!);
       const heading = text.slice(pos.start.offset, pos.end.offset).trim();
+      info = undefined;
+      if (kind === "week" && block.depth === 3) {
+        weekHeading = heading.slice(4).trim();
+        if (headings.has(weekHeading)) error(pos.start.line, "重複週標題");
+        headings.set(weekHeading, pos.end.offset!);
+        continue;
+      }
+      // Only an H2 or H1 ends a section; nested headings keep its context.
+      if (block.depth > 2) continue;
+      weekHeading = undefined;
       kind =
         block.depth === 2
           ? (Object.keys(sections) as Kind[]).find(
@@ -186,30 +241,34 @@ export function parse(text: string) {
       continue;
     }
     if (!kind || block.type !== "list") continue;
-    for (const item of block.children) {
-      const { start, end } = item.position!;
+    for (const { item, start, end } of items(text, block, runs)) {
       const content = text.slice(start.offset, end.offset);
       const raw = content.split(/\r?\n/, 1)[0];
-      const para = item.children[0];
-      if (para?.type !== "paragraph") continue;
-      const code = para.children.find(
-        (n) =>
-          n.type === "inlineCode" &&
-          n.position?.start.line === start.line &&
-          n.position?.end.line === start.line &&
-          raw.slice(n.position.end.offset! - start.offset!).trim() === "",
-      );
-      if (
-        !code ||
-        code.type !== "inlineCode" ||
-        !code.value.startsWith("@yp-")
-      ) {
-        if (/`@yp-(once|rule|occ)\([^`]*$/.test(raw))
-          error(start.line, "請補齊行尾標記");
-        continue;
+      let marker = raw.indexOf("`"); // Plain rows have a single code span.
+      if (item) {
+        const para = item.children[0];
+        if (para?.type !== "paragraph") continue;
+        const code = para.children.find(
+          (n) =>
+            n.type === "inlineCode" &&
+            n.position?.start.line === start.line &&
+            n.position?.end.line === start.line &&
+            raw.slice(n.position.end.offset! - start.offset!).trim() === "",
+        );
+        if (
+          !code ||
+          code.type !== "inlineCode" ||
+          !code.value.startsWith("@yp-")
+        ) {
+          if (kind === "week" && info)
+            detail(info, raw, start.offset!, start.line, weekLabels);
+          if (/`@yp-(once|rule|occ|goal|week)\([^`]*$/.test(raw))
+            error(start.line, "請補齊行尾標記");
+          continue;
+        }
+        marker = code.position!.start.offset! - start.offset!;
       }
-      const marker = code.position!.start.offset! - start.offset!;
-      const tag = /^`@yp-(once|rule|occ)\((.*)\)`[ \t]*$/.exec(
+      const tag = /^`@yp-(once|rule|occ|goal|week)\((.*)\)`[ \t]*$/.exec(
         raw.slice(marker),
       );
       const f = tag && fields(tag[2]);
@@ -241,6 +300,36 @@ export function parse(text: string) {
         error(start.line, problem);
         continue;
       }
+      if (kind === "week" || kind === "goal") {
+        const record = recordInfo();
+        records.set(entry, record);
+        if (kind === "week") {
+          if (weekHeading !== f.start)
+            error(entry.line, "請將週紀錄放在 ### " + f.start + " 下");
+          if (weeks.has(f.start)) error(entry.line, "重複週紀錄 " + f.start);
+          weeks.set(f.start, entry);
+          info = record;
+        } else {
+          if (goals.has(f.id)) error(entry.line, "重複 ID " + f.id);
+          goals.set(f.id, entry);
+          for (const child of item?.children ?? []) {
+            if (child.type !== "list") continue;
+            for (const detailItem of child.children) {
+              const pos = detailItem.position!;
+              detail(
+                record,
+                text
+                  .slice(pos.start.offset, pos.end.offset)
+                  .split(/\r?\n/, 1)[0],
+                pos.start.offset!,
+                pos.start.line,
+                goalLabels,
+              );
+            }
+          }
+        }
+        continue;
+      }
       const key = kind === "occ" ? occurrenceKey(f.rule, f.on) : f.id;
       const index =
         kind === "once" ? once : kind === "rule" ? rules : exceptions;
@@ -252,7 +341,8 @@ export function parse(text: string) {
     }
   }
   if (open && !ends.has(open)) ends.set(open, text.length);
-  for (const k of Object.keys(sections) as Kind[])
+  validateRelations(doc);
+  for (const k of required)
     if (!insert.has(k)) error(1, "缺少 ## " + sections[k]);
   for (const { f, line } of exceptions.values()) {
     const rule = rules.get(f.rule);
