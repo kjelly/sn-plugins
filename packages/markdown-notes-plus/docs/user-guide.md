@@ -183,6 +183,23 @@ H3–H6、有序清單、圖片沒有專屬按鈕，請用 Slash 選單插入。
 - 內容**沒有被刪除**——切到 Source 模式或側邊欄 Completed 面板仍可看到並操作它。
 - 取消勾選（在 Completed 面板按 `Uncheck`）後該列會重新出現在 Writing 正文中。
 
+### 3.9 在筆記中預覽 Mermaid 心智圖
+
+在 Source 模式貼上下列範例，切回 Writing 模式，點程式碼區塊的 **Preview**。點 **Code** 可繼續編輯。
+
+````markdown
+```mermaid
+mindmap
+  root((專案規劃))
+    前端
+      React
+    後端
+      Go
+```
+````
+
+用縮排表示分支層級。預覽只顯示這個區塊的內容，不支援 `::icon(...)`。若要依整篇筆記的大綱產生心智圖，請切換到 Mind Map 模式。
+
 ---
 
 ## 4. Source 模式（原始 Markdown）

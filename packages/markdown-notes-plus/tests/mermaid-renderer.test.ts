@@ -40,14 +40,15 @@ test("Mermaid preview rejects empty, oversized, and diagram-configured sources b
   assertThrowsCode("flowchart LR\nA[\"<b>HTML</b>\"]", "html-label");
   assertThrowsCode('flowchart LR\nA@{ icon: "logos:github" }', "icon");
   assertThrowsCode('flowchart LR\nA@{\n  icon: "logos:github"\n}', "icon");
+  assertThrowsCode("mindmap\n  root\n    ::icon(fa fa-book)", "icon");
   validateMermaidSource("flowchart LR\nA-->B");
 });
 
 test("Mermaid preview has a fixed diagram allowlist", () => {
-  for (const type of ["flowchart", "flowchart-v2", "sequence", "class", "classDiagram", "state", "stateDiagram", "er"]) {
+  for (const type of ["flowchart", "flowchart-v2", "sequence", "class", "classDiagram", "state", "stateDiagram", "er", "mindmap"]) {
     assert(allowedMermaidDiagramLabel(type), `${type} must be allowed`);
   }
-  for (const type of ["architecture", "block", "gitGraph", "journey", "mindmap", "pie", "requirement", "sankey", "timeline", "xychart"]) {
+  for (const type of ["architecture", "block", "gitGraph", "journey", "pie", "requirement", "sankey", "timeline", "xychart"]) {
     assert(!allowedMermaidDiagramLabel(type), `${type} must be rejected`);
   }
 });

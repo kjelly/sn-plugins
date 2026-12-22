@@ -10,6 +10,7 @@ const ALLOWED_DIAGRAM_TYPES = new Map<string, string>([
   ["state", "state"],
   ["stateDiagram", "state"],
   ["er", "entity relationship"],
+  ["mindmap", "mind map"],
 ]);
 
 export type MermaidTheme = {
@@ -52,7 +53,7 @@ export function validateMermaidSource(source: string): void {
   if (/<\/?[a-z][^>]*>/i.test(source)) {
     throw new MermaidRenderError("html-label", "HTML labels are not supported in Mermaid previews.");
   }
-  if (/@\{[^}]*\bicon\s*:/i.test(source)) {
+  if (/@\{[^}]*\bicon\s*:/i.test(source) || /^\s*::icon\(/im.test(source)) {
     throw new MermaidRenderError("icon", "Mermaid icon syntax and remote icon packs are not supported.");
   }
 }
