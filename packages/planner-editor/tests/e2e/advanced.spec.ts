@@ -1,0 +1,110 @@
+import { test, expect, type Page } from "@playwright/test";
+import { sample } from "../sample";
+
+async function open(page: Page) {
+  await page.goto("/test-host.html?text=" + encodeURIComponent(sample));
+  const frame = page.frameLocator("#editor");
+  const button = (name: string) =>
+    frame.getByRole("button", { name, exact: true });
+  await frame.getByLabel("指定日期").fill("2030-01-07");
+  await expect(frame.locator(".summary")).toContainText("可再排 15 分");
+  return {
+    frame,
+    button,
+    host: page.locator("#note-text"),
+    dialog: frame.getByRole("dialog"),
+  };
+}
+test("goals, review, atomic transfer, Undo, Redo and read-only annual draft", async ({
+  page,
+}) => {
+  const { frame, button, host, dialog } = await open(page);
+  await button("目標管理").click();
+  await dialog.getByLabel("選擇目標").selectOption("g1");
+  await dialog.getByLabel("目前值").fill("3");
+  await button("儲存目標").click();
+  await button("年度概覽").click();
+  await expect(dialog).toContainText("25%");
+  await button("關閉").click();
+  await button("週回顧").click();
+  await dialog.getByLabel("容量（分鐘）").fill("90");
+  await expect(dialog).toContainText("超出 15 分");
+  await dialog.getByLabel("另存本週統計快照").check();
+  await button("儲存週回顧").click();
+  await expect(host).toHaveValue(/已存摘要：預估 105 分/);
+  const before = await host.inputValue();
+  await button("待移轉").click();
+  await dialog.getByLabel(/01-09 AM/).check();
+  await dialog.getByLabel("目標日期").fill("2030-01-15");
+  await dialog.getByLabel("目標時段").selectOption("PM");
+  await button("預覽移轉").click();
+  await expect(dialog).toContainText("105 → 75");
+  await expect(host).toHaveValue(before);
+  await button("確認套用").click();
+  await expect(frame.locator(".summary")).toContainText("預估 75 分");
+  const after = await host.inputValue();
+  expect(after).toContain("移轉明細");
+  await button("復原").click();
+  await expect(host).toHaveValue(before);
+  await button("重做").click();
+  await expect(host).toHaveValue(after);
+  await button("下一週").click();
+  await expect(frame.locator("article")).toHaveCount(3);
+  await button("跨年草稿").click();
+  await dialog.getByLabel(/規則 · 校對/).check();
+  await button("產生跨年草稿").click();
+  await expect(dialog.getByLabel("下一年度 Markdown")).toHaveValue(/year=2031/);
+  await button("關閉").click();
+  await expect(host).toHaveValue(after);
+});
+test("future changes preview and preserved history", async ({ page }) => {
+  const { button, dialog, host, frame } = await open(page);
+  await button("規則管理").click();
+  await dialog.getByLabel("從原定日開始").selectOption("2030-01-09");
+  await dialog.getByLabel("規則名稱").fill("新校對");
+  await button("預覽本次及未來").click();
+  await button("返回修改").click();
+  await expect(host).toHaveValue(sample);
+  await button("預覽本次及未來").click();
+  await button("確認套用").click();
+  await expect(host).toHaveValue(/parent=r_/);
+  await expect(frame.getByText("新校對", { exact: true })).toBeVisible();
+  await expect(frame.locator(".summary")).toContainText("完成 1 / 3");
+});
+test("drag, filters and narrow-screen dependency controls", async ({
+  page,
+}) => {
+  const { button, host, frame, dialog } = await open(page);
+  await button("建立大綱").dragTo(button("2030-01-10 EVENING 新增"));
+  await expect(host).toHaveValue(/date=2030-01-10;slot=EVENING/);
+  await frame.getByLabel("篩選時段").selectOption("EVENING");
+  await expect(frame.locator("article")).toHaveCount(1);
+  await button("清除篩選").click();
+  await page.setViewportSize({ width: 390, height: 830 });
+  await button("單日檢視").click();
+  await button("＋ 新增任務").click();
+  await dialog.getByLabel("名稱").fill("交稿");
+  await dialog.locator("summary").click();
+  await dialog.getByLabel(/建立大綱/).check();
+  await button("儲存").click();
+  await frame.getByLabel("篩選狀態").selectOption("blocked");
+  await expect(frame.locator("article")).toContainText("受阻");
+  await button("完成").click();
+  await expect(frame.getByRole("alert")).toContainText("前置任務");
+  await expect(host).toHaveValue(/depends=o_/);
+});
+
+test("restores task links after switching notes", async ({ page }) => {
+  const { button, dialog } = await open(page);
+  await button("＋ 新增任務").click();
+  await dialog.getByLabel("關聯目標").selectOption("g1");
+  await dialog.getByLabel("優先順序").selectOption("2");
+  await dialog.locator("summary").click();
+  await dialog.locator('input[name="depends"]').check();
+  await page.evaluate(() => window.__SN_MOCK_HOST__.setNote("plain", "other"));
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate((text) => window.__SN_MOCK_HOST__.setNote(text), sample);
+  await expect(dialog.getByLabel("關聯目標")).toHaveValue("g1");
+  await expect(dialog.getByLabel("優先順序")).toHaveValue("2");
+  await expect(dialog.locator('input[name="depends"]')).toBeChecked();
+});

@@ -198,7 +198,12 @@ export class PlannerHostBridge {
     if (text === s.plan.text) return;
     const next = parse(text);
     if (!source && (!next.year || next.errors.length)) {
-      throw Error(next.errors[0]?.message ?? "無法安全套用變更");
+      const issue = next.errors[0];
+      throw Error(
+        issue
+          ? "第 " + issue.line + " 行 " + issue.message
+          : "無法安全套用變更",
+      );
     }
     s.undo.push(s.plan.text);
     if (s.undo.length > 50) s.undo.shift();

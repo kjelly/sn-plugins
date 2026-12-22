@@ -1,3 +1,4 @@
+import { GoalChoice, Priority } from "./Fields";
 import { useEffect, useRef } from "react";
 import { monday, slots, weekday, weekdays, type Fields } from "./calendar";
 import { addTask, change, type TaskDraft } from "./tasks";
@@ -18,6 +19,8 @@ export function TaskForm({
   locate: (line: number) => void;
 }) {
   const { task, date, slot, title, est, actual, freq, interval, until } = draft;
+  const { goal, priority, depends } = draft;
+  const links = { goal, priority, depends: depends.join(",") };
   const days = draft.days ?? weekdays.filter((_, i) => weekday(date) === i);
   const monthDay = draft.monthDay || String(+date.slice(8) || 1);
   const update = (patch: Partial<TaskDraft>) =>
@@ -46,6 +49,7 @@ export function TaskForm({
                   slot,
                   est,
                   actual,
+                  links,
                 }),
               );
             else {
@@ -55,6 +59,9 @@ export function TaskForm({
               )
                 return;
               const f: Fields = { slot };
+              if (goal) f.goal = goal;
+              if (priority) f.priority = priority;
+              if (!freq && depends.length) f.depends = links.depends;
               if (est) f.est = est;
               if (!freq) f.date = date;
               else {
@@ -227,6 +234,45 @@ export function TaskForm({
             )}
           </fieldset>
         )}
+        {!recurring && (
+          <fieldset className="bar" disabled={locked}>
+            <GoalChoice
+              plan={plan}
+              fields={{ goal }}
+              onChange={(goal) => update({ goal })}
+            />
+            <Priority
+              fields={{ priority }}
+              onChange={(priority) => update({ priority })}
+            />
+          </fieldset>
+        )}
+        {!recurring && !freq && plan.once.size > Number(!!task) && (
+          <details>
+            <summary>前置任務（{depends.length}）</summary>
+            {[...plan.once.values()]
+              .filter((e) => e !== task?.base)
+              .map((e) => (
+                <label key={e.f.id}>
+                  <input
+                    name="depends"
+                    value={e.f.id}
+                    type="checkbox"
+                    disabled={locked}
+                    checked={depends.includes(e.f.id)}
+                    onChange={(event) =>
+                      update({
+                        depends: event.target.checked
+                          ? [...depends, e.f.id]
+                          : depends.filter((id) => id !== e.f.id),
+                      })
+                    }
+                  />
+                  {e.title} · {e.f.id} {e.done ? "已完成" : ""}
+                </label>
+              ))}
+          </details>
+        )}
         <div className="bar">
           <button type="button" onClick={close}>
             取消
@@ -247,6 +293,9 @@ export function TaskForm({
                 onClick={() =>
                   run(() => {
                     const dirty =
+                      goal !== (task.base.f.goal ?? "") ||
+                      priority !== (task.base.f.priority ?? "") ||
+                      links.depends !== (task.base.f.depends ?? "") ||
                       title !== task.title ||
                       date !== task.date ||
                       slot !== task.slot ||

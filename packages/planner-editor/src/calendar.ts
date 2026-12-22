@@ -43,7 +43,12 @@ export function validRule(f: Fields, year: string) {
     !validDate(from) ||
     !from.startsWith(year) ||
     anchor > from ||
-    Number(anchor.slice(0, 4)) < Number(year) - 1 ||
+    // Long cycles may have no equivalent anchor in the preceding year.
+    (Number(anchor.slice(0, 4)) < Number(year) - 1 &&
+      !(
+        (freq === "MONTHLY" && +interval > 12) ||
+        (freq === "WEEKLY" && +interval > 52)
+      )) ||
     (until && (!validDate(until) || !until.startsWith(year) || until < from)) ||
     !/^[1-9]\d*$/.test(interval)
   )

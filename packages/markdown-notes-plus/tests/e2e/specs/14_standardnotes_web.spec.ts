@@ -235,10 +235,16 @@ test.describe("Standard Notes Web host integration", () => {
       await button("＋ 新增任務").click();
       await frame.getByLabel("名稱").fill(marker);
       await button("儲存").click();
+      await button("週回顧").click();
+      await frame.getByLabel("容量（分鐘）").fill("120");
+      await frame.getByLabel("另存本週統計快照").check();
+      await button("儲存週回顧").click();
       await button("Source").click();
       const source = frame.getByLabel("Markdown 原文", { exact: true });
       const text = await source.inputValue();
       expect(text).toContain("@yp-once(");
+      expect(text).toContain("capacity=120");
+      expect(text).toContain("已存摘要");
       expect(text).toContain(marker);
       await createAnotherNoteAndReopenByMarker(page, marker);
       await button("Source").click();

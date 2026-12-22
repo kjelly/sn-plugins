@@ -4,7 +4,9 @@ import {
   type HostNote,
 } from "../src/standardnotes/PlannerHostBridge";
 import { template } from "../src/document";
-import { addTask, createTaskDraft } from "../src/tasks";
+import { sample } from "./sample";
+import { transfer } from "../src/schedule";
+import { addTask, createTaskDraft, week } from "../src/tasks";
 
 const base = template("2030", "Etc/UTC");
 function setup() {
@@ -165,4 +167,32 @@ test("a failed task send retries the local plan exactly once without duplicating
   b.retry(b.revision);
   b.retry(b.revision);
   expect(saves.map((n) => n.content?.text)).toEqual([text]);
+});
+
+test("batch preview is revision-bound and enters history once", () => {
+  const { bridge: b, receive, saves } = setup();
+  receive(sample);
+  const rev = b.revision;
+  const plan = b.current!.plan;
+  const date = "2030-01-07";
+  const items = week(plan, date)
+    .flatMap((d) => d.tasks)
+    .filter((t) => !t.done);
+  const next = transfer(plan, date, items, "2030-01-15", "PM");
+  expect(saves).toHaveLength(0);
+  b.commit(rev, next.text);
+  expect(() => b.commit(rev, next.text)).toThrow();
+  expect(saves).toHaveLength(1);
+  b.history(b.revision, "undo");
+  expect(b.current!.plan.text).toBe(sample);
+  b.history(b.revision, "redo");
+  expect(b.current!.plan.text).toBe(next.text);
+  const locked = b.revision;
+  receive(next.text, "a", true);
+  expect(() => b.commit(locked, sample)).toThrow();
+  receive(next.text);
+  b.draft(b.revision, "unsent");
+  receive(sample);
+  expect(() => b.commit(b.revision, next.text)).toThrow();
+  expect(saves).toHaveLength(3);
 });

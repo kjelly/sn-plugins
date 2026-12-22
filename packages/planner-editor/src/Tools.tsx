@@ -1,0 +1,390 @@
+import { useEffect, useRef, useState } from "react";
+import type { Plan, Entry } from "./document";
+import { addDays, inYear, monday, slots } from "./calendar";
+import {
+  Frequency,
+  GoalChoice,
+  Priority,
+  values,
+  scheduleFields,
+} from "./Fields";
+import { occurrences, splitRule, transfer, type Preview } from "./schedule";
+import { Annual, Goals, Review } from "./Review";
+import { carry } from "./carry";
+import { week } from "./tasks";
+import type { Props } from "./Source";
+
+export const tools = [
+  "年度概覽",
+  "目標管理",
+  "週回顧",
+  "規則管理",
+  "待移轉",
+  "跨年草稿",
+] as const;
+export type Tool = (typeof tools)[number];
+type Batch = {
+  run: Props["run"];
+  plan: Plan;
+  date: string;
+  preview: (result: Preview) => void;
+};
+
+function Rules({ plan, date, preview, run }: Batch) {
+  const [id, setId] = useState(() => plan.rules.keys().next().value ?? "");
+  const entry = plan.rules.get(id);
+  if (!entry) return <p>尚無循環規則。新增任務時可設定重複頻率。</p>;
+  return (
+    <>
+      <label>
+        選擇規則
+        <select value={id} onChange={(e) => setId(e.target.value)}>
+          {[...plan.rules.values()].map((e) => (
+            <option value={e.f.id} key={e.f.id}>
+              {e.title} · {e.f.id}
+            </option>
+          ))}
+        </select>
+      </label>
+      <RuleEditor
+        run={run}
+        key={id}
+        plan={plan}
+        rule={entry}
+        date={date}
+        preview={preview}
+      />
+    </>
+  );
+}
+function RuleEditor({
+  plan,
+  rule,
+  date,
+  preview,
+  run,
+}: Batch & { rule: Entry }) {
+  const f = rule.f;
+  const dates = occurrences(plan, f);
+  const [cut, setCut] = useState(
+    () => dates.find((d) => d >= date) ?? dates[dates.length - 1],
+  );
+  const [freq, setFreq] = useState(f.freq);
+  const history = [...plan.exceptions.values()]
+    .filter((e) => e.f.rule === f.id)
+    .sort((a, b) => a.f.on.localeCompare(b.f.on));
+  return (
+    <>
+      <p>
+        {f.from} — {f.until ?? plan.year + "-12-31"} · {dates.length} 次 · 起點{" "}
+        {f.anchor}
+        {f.parent && " · 來源 " + f.parent}
+      </p>
+      <details>
+        <summary>例外紀錄（{history.length}）</summary>
+        {history.map((e) => (
+          <p key={e.f.on}>
+            {e.f.on} {e.title}{" "}
+            {e.f.state === "done"
+              ? "已完成"
+              : e.f.state === "skipped"
+                ? "略過"
+                : "待辦"}{" "}
+            {e.f.moveTo && "→ " + e.f.moveTo} {e.f.moveSlot}
+          </p>
+        ))}
+      </details>
+      {!dates.length ? (
+        <p>本年度無發生日，可在 Source 檢查週期。</p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            run(() =>
+              preview(
+                splitRule(plan, rule, cut, {
+                  title: String(data.get("title")),
+                  fields: {
+                    ...values(data, [
+                      "goal",
+                      "priority",
+                      "slot",
+                      "est",
+                      "until",
+                    ]),
+                    ...scheduleFields(data, cut, freq, f),
+                  },
+                }),
+              ),
+            );
+          }}
+        >
+          <label>
+            從原定日開始
+            <select value={cut} onChange={(e) => setCut(e.target.value)}>
+              {dates.map((d) => (
+                <option key={d}>{d}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            規則名稱
+            <input name="title" required defaultValue={rule.title} />
+          </label>
+          <div className="bar">
+            <label>
+              時段
+              <select name="slot" defaultValue={f.slot}>
+                {slots.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              預估分鐘
+              <input name="est" type="number" min="0" defaultValue={f.est} />
+            </label>
+            <GoalChoice plan={plan} fields={f} />
+            <Priority fields={f} />
+          </div>
+          <Frequency
+            date={cut}
+            year={plan.year}
+            freq={freq}
+            setFreq={setFreq}
+            fields={f}
+          />
+          <div className="bar">
+            <button className="primary">預覽本次及未來</button>
+            <button
+              type="button"
+              onClick={() => run(() => preview(splitRule(plan, rule, cut)))}
+            >
+              預覽停止規則
+            </button>
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+function Transfer({ plan, date, preview, run }: Batch) {
+  const pending = week(plan, date)
+    .flatMap((d) => d.tasks)
+    .filter((t) => !t.done && !t.skipped);
+  if (!pending.length) return <p>本週沒有待移轉項目。</p>;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const selected = new Set(data.getAll("task"));
+        run(() =>
+          preview(
+            transfer(
+              plan,
+              date,
+              pending.filter((t) => selected.has(t.key)),
+              String(data.get("date")),
+              String(data.get("slot")),
+            ),
+          ),
+        );
+      }}
+    >
+      <p>選取本週未完成項目。移轉後會在原週留下明細。</p>
+      <div className="choices">
+        {pending.map((t) => (
+          <label key={t.key}>
+            <input name="task" type="checkbox" value={t.key} />
+            {t.date} {t.slot} · {t.title} <small>{t.key}</small>
+          </label>
+        ))}
+      </div>
+      <div className="bar">
+        <label>
+          目標日期
+          <input
+            type="date"
+            name="date"
+            required
+            min={plan.year + "-01-01"}
+            max={plan.year + "-12-31"}
+            defaultValue={inYear(plan.year, addDays(monday(date), 7))}
+          />
+        </label>
+        <label>
+          目標時段
+          <select name="slot">
+            {slots.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+        <button className="primary">預覽移轉</button>
+      </div>
+    </form>
+  );
+}
+
+function Carry({ plan, run }: Props & { plan: Plan }) {
+  const [result, setResult] = useState<ReturnType<typeof carry>>();
+  const [status, setStatus] = useState("");
+  return (
+    <>
+      <form
+        hidden={!!result}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          run(() => setResult(carry(plan, data.getAll("id").map(String))));
+        }}
+      >
+        <p>
+          選擇延續到 {+plan.year + 1}{" "}
+          年的規則與未完成單次任務。相關目標和上層目標一併複製，量化進度清空。歷史留在原篇。
+        </p>
+        <div className="choices">
+          {[...plan.rules.values(), ...plan.once.values()]
+            .filter((e) => !e.done)
+            .map((e) => (
+              <label key={e.f.id}>
+                <input type="checkbox" name="id" value={e.f.id} />
+                {e.kind === "rule" ? "規則" : e.f.date} · {e.title}
+                <small>{e.f.id}</small>
+              </label>
+            ))}
+        </div>
+        <button className="primary">產生跨年草稿</button>
+      </form>
+      {result && (
+        <>
+          <h3>ID 對照</h3>
+          <ul>
+            {[...result.mapping].map(([a, b]) => (
+              <li key={a}>
+                {a} → {b}
+              </li>
+            ))}
+          </ul>
+          <label>
+            下一年度 Markdown
+            <textarea
+              readOnly
+              value={result.text}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
+          <p>剪貼簿含明文，請自行建立新筆記貼入，原篇保持不變。</p>
+          <button
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(result.text);
+                setStatus("已複製");
+              } catch {
+                setStatus("請選取上方文字手動複製");
+              }
+            }}
+          >
+            複製草稿
+          </button>
+          <button
+            onClick={() => {
+              setResult(undefined);
+              setStatus("");
+            }}
+          >
+            重新選取
+          </button>
+          <span role="status">{status}</span>
+        </>
+      )}
+    </>
+  );
+}
+
+export function Panel({
+  tool,
+  date,
+  close,
+  go,
+  ...props
+}: Props & {
+  tool: Tool;
+  date: string;
+  close: () => void;
+  go: (d: string) => void;
+}) {
+  const { bridge, rev } = props;
+  const { plan, locked } = bridge.current!;
+  const [result, preview] = useState<Preview>();
+  const [message, error] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  function run(fn: () => void) {
+    error("");
+    try {
+      fn();
+    } catch (e) {
+      error(e instanceof Error ? e.message : "無法套用");
+    }
+  }
+  const save = (produce: () => string) =>
+    run(() => {
+      bridge.commit(rev, produce());
+      close();
+    });
+  const batch = { plan, date, preview };
+  return (
+    <dialog className="panel" ref={dialog} aria-label={tool} onCancel={close}>
+      <div className="bar">
+        <h2>{tool}</h2>
+        <button className="close" onClick={close}>
+          關閉
+        </button>
+      </div>
+      {message && <p role="alert">{message}</p>}
+      <div hidden={!!result}>
+        {tool === "年度概覽" && (
+          <Annual
+            plan={plan}
+            go={(d) => {
+              go(d);
+              close();
+            }}
+          />
+        )}
+        {tool === "跨年草稿" && <Carry {...props} plan={plan} run={run} />}
+        {tool === "目標管理" && <Goals plan={plan} save={save} />}
+        {tool === "週回顧" && <Review plan={plan} date={date} save={save} />}
+        {tool === "待移轉" && <Transfer {...batch} run={run} />}
+        {tool === "規則管理" && <Rules {...batch} run={run} />}
+      </div>
+      {result && (
+        <>
+          <h3>{result.summary}</h3>
+          <ul>
+            {result.details.map((d, i) => (
+              <li key={i}>{d}</li>
+            ))}
+          </ul>
+          <details>
+            <summary>核對套用後原文</summary>
+            <textarea readOnly value={result.text} />
+          </details>
+          <button onClick={() => preview(undefined)}>返回修改</button>
+          <button
+            className="primary"
+            disabled={locked}
+            onClick={() => save(() => result.text)}
+          >
+            確認套用
+          </button>
+        </>
+      )}
+    </dialog>
+  );
+}

@@ -1,6 +1,6 @@
 {
   "name": "@local/planner-editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Annual Markdown planner with weekly schedules and recurring tasks for Standard Notes.",
   "author": "__OWNER__",
   "private": true,
@@ -15,7 +15,7 @@
     "build": "mise exec -- vite build",
     "lint": "mise exec -- eslint src tests",
     "typecheck": "mise exec -- tsc --noEmit && mise exec -- tsc --project tsconfig.tests.json --noEmit",
-    "test:unit": "mise exec -- bun test ./tests/planner.test.ts",
+    "test:unit": "mise exec -- bun test ./tests/planner.test.ts ./tests/advanced.test.ts",
     "test:integration": "mise exec -- bun test --timeout 30000 ./tests/integration.test.ts",
     "dev": "mise exec -- vite",
     "preview": "mise exec -- vite preview",

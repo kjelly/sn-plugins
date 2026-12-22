@@ -1,16 +1,20 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { addDays, inYear, slots, today } from "./calendar";
 import { PlannerHostBridge } from "./standardnotes/PlannerHostBridge";
 import { createEditorKit } from "./standardnotes/EditorKitRuntime";
 import {
   change,
-  stats,
+  type Task,
   week,
   createTaskDraft,
   type TaskSelection,
 } from "./tasks";
 import { TaskForm } from "./TaskForm";
+import { Panel, tools, type Tool } from "./Tools";
+import { blocked } from "./relations";
+import { load, balanceLabel } from "./records";
+import { completion } from "./Review";
 import "./style.css";
 
 const Source = lazy(() => import("./Source"));
@@ -55,7 +59,42 @@ function App() {
   const now = valid ? today(plan.zone) : "";
   const date = valid ? inYear(plan.year, focus || now) : "";
   const days = useMemo(() => (date ? week(plan, date) : []), [plan, date]);
-  const totals = stats(days);
+  const totals = date ? load(plan, date, days) : undefined;
+  const [panel, setPanel] = useState<{ tool: Tool; rev: number }>();
+  const dragging = useRef<{ task: Task; rev: number } | null>(null);
+  const [goal, setGoal] = useState("");
+  const [state, setState] = useState("");
+  const [filterSlot, setSlot] = useState("");
+  function matches(t: Task) {
+    return (
+      (!goal || t.base.f.goal === goal) &&
+      (!filterSlot || t.slot === filterSlot) &&
+      (!state ||
+        state === (t.done ? "done" : t.skipped ? "skipped" : "pending") ||
+        (state === "blocked" && !t.done && blocked(plan, t.base).length > 0))
+    );
+  }
+  function drop(day: string, slot: string) {
+    const drag = dragging.current;
+    dragging.current = null;
+    if (!drag || drag.rev !== rev || locked || !day.startsWith(plan.year))
+      return;
+    const t = drag.task;
+    if (t.date === day && t.slot === slot) return;
+    run(() =>
+      bridge.commit(
+        rev,
+        change(plan, t, {
+          type: "edit",
+          date: day,
+          slot,
+          title: t.title,
+          est: t.base.f.est ?? "",
+          actual: t.actual?.toString() ?? "",
+        }),
+      ),
+    );
+  }
   const single = mode === "day";
   const visible = single ? days.filter((d) => d.day === date) : days;
   const conflict = s.remote !== undefined;
@@ -174,28 +213,92 @@ function App() {
                 ＋ 新增任務
               </button>
             </nav>
-            <div className="summary">
-              本週{" "}
-              {totals.total
-                ? "完成 " +
-                  totals.done +
-                  " / " +
-                  totals.total +
-                  "（" +
-                  Math.round((100 * totals.done) / totals.total) +
-                  "%）"
-                : "無排程"}
-              {" · 略過 " +
-                totals.skipped +
-                " · 預估 " +
-                totals.est +
-                " 分 · 待做 " +
-                totals.remaining +
-                " 分 · 實耗 " +
-                totals.actual +
-                " 分 · 未估 " +
-                totals.unknown +
-                " 項"}
+            <nav className="bar tools" aria-label="計畫管理">
+              {tools.map((tool) => (
+                <button
+                  key={tool}
+                  disabled={locked && tool !== "年度概覽"}
+                  onClick={() => {
+                    setError("");
+                    setPanel({ tool, rev });
+                  }}
+                >
+                  {tool}
+                </button>
+              ))}
+            </nav>
+            {panel?.rev === rev && (
+              <Panel
+                key={rev}
+                {...props}
+                tool={panel.tool}
+                date={date}
+                go={setFocus}
+                close={() => setPanel(undefined)}
+              />
+            )}
+            {totals && (
+              <div className="summary">
+                本週 {completion(totals)} · 預估 {totals.est} 分 · 待做{" "}
+                {totals.remaining} 分 · 實耗 {totals.actual} 分 · 未估{" "}
+                {totals.unknown} 項 · {balanceLabel(totals.balance)}
+              </div>
+            )}
+            {plan.warnings.map((w) => (
+              <button key={w.line} onClick={() => setLine(w.line)}>
+                第 {w.line} 行 · {w.message}
+              </button>
+            ))}
+            <div className="bar filters">
+              <select
+                aria-label="篩選目標"
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+              >
+                <option value="">所有目標</option>
+                {[...plan.goals.values()].map((g) => (
+                  <option key={g.f.id} value={g.f.id}>
+                    {g.title} · {g.f.id}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="篩選狀態"
+                value={state}
+                onChange={(e) => setState(e.target.value)}
+              >
+                <option value="">所有狀態</option>
+                <option value="pending">待辦</option>
+                <option value="blocked">受阻</option>
+                <option value="done">已完成</option>
+                <option value="skipped">已略過</option>
+              </select>
+              <select
+                aria-label="篩選時段"
+                value={filterSlot}
+                onChange={(e) => setSlot(e.target.value)}
+              >
+                <option value="">所有時段</option>
+                {slots.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+              {(state || filterSlot || goal) && (
+                <button
+                  onClick={() => {
+                    setGoal("");
+                    setSlot("");
+                    setState("");
+                  }}
+                >
+                  清除篩選
+                </button>
+              )}
+              {!visible.some((d) => d.tasks.some(matches)) && (
+                <span>
+                  {state || filterSlot || goal ? "篩選無結果" : "本頁無排程"}
+                </span>
+              )}
             </div>
             <div className="scroller">
               <div className={single ? "grid single" : "grid"}>
@@ -221,7 +324,22 @@ function App() {
                 ))}
                 {slots.map((slot) =>
                   visible.map(({ day, tasks }) => (
-                    <div key={day + slot} className="cell">
+                    <div
+                      key={day + slot}
+                      className="cell"
+                      onDragOver={(e) => {
+                        if (
+                          dragging.current &&
+                          !locked &&
+                          day.startsWith(plan.year)
+                        )
+                          e.preventDefault();
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        drop(day, slot);
+                      }}
+                    >
                       <button
                         className="add"
                         disabled={locked || !day.startsWith(plan.year)}
@@ -231,9 +349,24 @@ function App() {
                         {slot} ＋
                       </button>
                       {tasks
-                        .filter((t) => t.slot === slot)
+                        .filter((t) => t.slot === slot && matches(t))
                         .map((t) => (
-                          <article key={t.key} className={t.done ? "done" : ""}>
+                          <article
+                            key={t.key}
+                            draggable={!locked}
+                            onDragStart={(e) => {
+                              dragging.current = { task: t, rev };
+                              e.dataTransfer.setData(
+                                "application/x-planner-task",
+                                "move",
+                              );
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={() => {
+                              dragging.current = null;
+                            }}
+                            className={t.done ? "done" : ""}
+                          >
                             <button
                               className="title"
                               disabled={locked}
@@ -251,6 +384,22 @@ function App() {
                                   ? "已略過"
                                   : "待辦"}
                             </small>
+                            {t.base.f.goal && (
+                              <small>
+                                {plan.goals.get(t.base.f.goal)?.title}
+                              </small>
+                            )}
+                            {t.base.f.priority && (
+                              <small>優先 {t.base.f.priority}</small>
+                            )}
+                            {!t.done && blocked(plan, t.base).length > 0 && (
+                              <small>
+                                受阻 · 尚待{" "}
+                                {blocked(plan, t.base)
+                                  .map((id) => plan.once.get(id)?.title)
+                                  .join("、")}
+                              </small>
+                            )}
                             {!t.skipped && (
                               <button
                                 disabled={locked}
@@ -289,7 +438,7 @@ function App() {
               </div>
             </div>
             <p>
-              {plan.zone} · 點選任務名稱可編輯或改期，循環規則可在 Source 修改。
+              {plan.zone} · 點選任務名稱可編輯或改期，也可拖放到其他日期或時段。
             </p>
             {taskDraft && (
               <TaskForm

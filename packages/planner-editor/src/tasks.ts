@@ -34,6 +34,9 @@ export function createTaskDraft(plan: Plan, { date, slot, task }: TaskSelection)
     until: "",
     days: undefined as string[] | undefined,
     monthDay: "",
+    goal: task?.base.f.goal ?? "",
+    priority: task?.base.f.priority ?? "",
+    depends: task?.base.f.depends?.split(",") ?? [],
   };
 }
 export type TaskDraft = ReturnType<typeof createTaskDraft>;
@@ -92,7 +95,7 @@ export function stats(days: ReturnType<typeof week>) {
 }
 
 // Android's emulator gateway can serve the editor outside a secure context.
-function newId() {
+export function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -103,7 +106,7 @@ function newId() {
       ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0"),
   ).join("");
 }
-function tag(kind: Kind, f: Fields) {
+export function tag(kind: Kind, f: Fields) {
   return (
     "`@yp-" +
     kind +
@@ -151,6 +154,24 @@ function safe(
     [parsed.once.size, parsed.rules.size, parsed.exceptions.size].every(
       (n, i) => n === counts[i],
     )
+  );
+}
+export function siblingIndent(plan: Plan, kind: Kind) {
+  const entries =
+    kind === "once"
+      ? plan.once
+      : kind === "goal"
+        ? plan.goals
+        : kind === "week"
+          ? plan.weeks
+          : kind === "rule"
+            ? plan.rules
+            : plan.exceptions;
+  const first = entries.values().next().value as Entry | undefined;
+  if (!first) return "";
+  return plan.text.slice(
+    plan.text.lastIndexOf("\n", first.start - 1) + 1,
+    first.start,
   );
 }
 function insert(plan: Plan, kind: Kind, title: string, f: Fields) {
@@ -218,6 +239,7 @@ export type Change =
       slot: string;
       est: string;
       actual: string;
+      links?: Fields;
     };
 function put(f: Fields, key: string, value?: string) {
   if (value) f[key] = value;
@@ -291,6 +313,9 @@ export function change(plan: Plan, t: Task, action: Change) {
         f.date = action.date;
         f.slot = action.slot;
         put(f, "est", action.est);
+        if (action.links)
+          for (const k of ["goal", "depends", "priority"])
+            put(f, k, action.links[k]);
       } else {
         if (title === t.base.title) title = "";
         put(f, "moveTo", action.date === t.on ? undefined : action.date);
