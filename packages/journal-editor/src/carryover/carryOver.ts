@@ -132,6 +132,7 @@ export function previewCarryOverPaste(targetDoc: ParsedDocument, pastedText: str
       continue;
     }
 
+    const missingRefs = rec.refs.filter(id => !parsedPaste.recordsById.has(id));
     seenInPaste.set(rec.id, norm);
     addCount += 1;
     items.push({
@@ -139,7 +140,9 @@ export function previewCarryOverPaste(targetDoc: ParsedDocument, pastedText: str
       type: rec.type,
       title: rec.title,
       action: "add",
-      reason: "將新增至本年度日誌末尾",
+      reason: missingRefs.length
+        ? `未隨附引用 ${missingRefs.join("、")}，請人工核對新年度的同名 ID`
+        : "將新增至本年度日誌末尾",
       rawBlock,
     });
   }

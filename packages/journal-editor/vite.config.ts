@@ -1,3 +1,4 @@
+import { hostManifestPlugin } from "../../scripts/host-editor.ts";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
@@ -36,7 +37,7 @@ const cspPlugin: Plugin = {
 export default defineConfig({
   root: "src",
   base: "./",
-  plugins: [react(), cspPlugin],
+  plugins: [react(), cspPlugin, hostManifestPlugin("journal-editor")],
   server: {
     cors: true,
     headers: {

@@ -56,7 +56,7 @@ export function DecisionsView({
   onSelect,
   readOnly,
   onDirtyChange,
-  onCreate,
+  creationForm,
   onSaveEdit,
   onSubmit,
   onCompleteReview,
@@ -78,7 +78,7 @@ export function DecisionsView({
   onSelect: (id: string | null) => void;
   readOnly: boolean;
   onDirtyChange: (dirty: boolean) => void;
-  onCreate: (title: string, reviewDate: string, tags: string[]) => void;
+  creationForm: React.ReactNode;
   onSaveEdit: (recordId: string, patch: {
     title: string;
     reviewDate: string;
@@ -109,10 +109,6 @@ export function DecisionsView({
   const filtered = decisions.filter((r) => matchesFilters(r, filters));
   const selected = selectedId ? decisions.find((r) => r.id === selectedId) : undefined;
 
-  const [creating, setCreating] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newReviewDate, setNewReviewDate] = useState("");
-  const [newTags, setNewTags] = useState("");
 
   // Edit form state
   const [title, setTitle] = useState("");
@@ -196,46 +192,9 @@ export function DecisionsView({
           )}
           <h2 className="je-subtitle">決策紀錄（{filtered.length}/{decisions.length}）</h2>
         </div>
-        <button type="button" className="je-btn je-btn-primary" disabled={readOnly} onClick={() => setCreating((v) => !v)}>
-          + 新增決策
-        </button>
       </div>
 
-      {creating && (
-        <div className="je-panel je-form">
-          <div className="je-form-grid">
-            <label>
-              標題
-              <input className="je-input" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="例：要不要採用批次處理？" />
-            </label>
-            <label>
-              回顧日
-              <input type="date" className="je-input" value={newReviewDate} onChange={(e) => setNewReviewDate(e.target.value)} />
-            </label>
-            <label>
-              標籤（空白分隔）
-              <input className="je-input" value={newTags} onChange={(e) => setNewTags(e.target.value)} placeholder="workflow planning" />
-            </label>
-          </div>
-          <div className="je-actions">
-            <button
-              type="button"
-              className="je-btn je-btn-primary"
-              disabled={!newTitle.trim() || readOnly}
-              onClick={() => {
-                onCreate(newTitle, newReviewDate, newTags.split(/\s+/).filter(Boolean));
-                setNewTitle("");
-                setNewReviewDate("");
-                setNewTags("");
-                setCreating(false);
-              }}
-            >
-              建立草稿
-            </button>
-            <button type="button" className="je-btn je-btn-ghost" onClick={() => setCreating(false)}>取消</button>
-          </div>
-        </div>
-      )}
+      {creationForm}
 
       <FilterBar
         filters={filters}

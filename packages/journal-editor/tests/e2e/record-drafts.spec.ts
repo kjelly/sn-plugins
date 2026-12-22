@@ -288,3 +288,84 @@ test.describe("record drafts across save and state actions", () => {
     await expect(modal).toHaveCount(0);
   });
 });
+
+for (const [tab, action] of [
+  ["決策", "+ 新增決策"],
+  ["實驗", "+ 新增實驗"],
+  ["回顧", "+ 新增回顧"],
+  ["錯誤與原則", "+ 錯誤與教訓"],
+  ["錯誤與原則", "+ 可重用原則"],
+]) {
+  test(`${action} protects creation drafts on navigation and note changes`, async ({ page }) => {
+    const editor = await boot(page);
+    await openTab(editor, tab);
+    await openTab(editor, action);
+    const form = editor.locator(".je-panel.je-form");
+    const title = form.getByLabel("標題", { exact: true });
+    if (tab === "回顧") await form.getByLabel("說明").fill("private body");
+    else await form.getByLabel("標籤").fill("private");
+    page.once("dialog", dialog => dialog.dismiss());
+    await openTab(editor, "總覽");
+    await expect(form).toBeVisible({ timeout: 2000 });
+    await title.fill("private title");
+    page.once("dialog", dialog => dialog.dismiss());
+    await form.getByText("取消", { exact: true }).click();
+    await expect(title).toHaveValue("private title");
+    const before = await saveCount(page);
+    await page.evaluate(() => window.__SN_MOCK_HOST__.setNote("# B\n\n@journal(1) @year(2031)\n", "note-b"));
+    await expect(form).toHaveCount(0);
+    await openTab(editor, action);
+    await expect(title).toHaveValue("");
+    if (tab === "回顧") await expect(form.getByLabel("說明")).toHaveValue("");
+    expect(await saveCount(page)).toBe(before);
+    await title.fill("public title");
+    await form.getByRole("button", { name: /^建立/ }).click();
+    await expectSaved(page, "public title");
+    expect(await page.evaluate(() => window.__SN_MOCK_HOST__.getLastSavedText())).not.toContain("private");
+  });
+}
+
+test("recording extraction requires confirmation of this exact output and a current source", async ({ page }) => {
+  const editor = await boot(page);
+  await openTab(editor, "決策");
+  await selectRecord(editor, "要不要採用批次處理？");
+  await openTab(editor, "提煉知識");
+  const modal = editor.getByRole("dialog", { name: "提煉知識" });
+  await modal.getByLabel("核心主張*").fill("先驗證");
+  await modal.getByLabel("知識代碼*").fill("k-01");
+  const record = modal.getByRole("button", { name: "記錄提煉" });
+  await expect(record).toBeDisabled();
+  const confirmed = modal.getByRole("checkbox");
+  await confirmed.check();
+  await expect(record).toBeEnabled();
+  await modal.getByLabel("核心主張*").fill("另一個主張");
+  await expect(record).toBeDisabled();
+  await confirmed.check();
+  const saves = await saveCount(page);
+  await page.evaluate(() => {
+    const host = window.__SN_MOCK_HOST__;
+    host.updateCurrentNote(host.getNoteText().replace("@id(d-01)", "@id(d-renamed)"));
+  });
+  await expect(record).toBeDisabled();
+  await expect(modal.getByLabel("提煉筆記預覽")).toHaveValue(/另一個主張/);
+  await expect(modal.getByLabel("提煉筆記預覽")).toHaveValue(/ID d-01/);
+  expect(await saveCount(page)).toBe(saves);
+});
+
+test("a rejected create retains the draft until the user explicitly discards it", async ({ page }) => {
+  const editor = await boot(page);
+  await openTab(editor, "回顧");
+  await openTab(editor, "+ 新增回顧");
+  const form = editor.locator(".je-panel.je-form");
+  await form.getByLabel("標題").fill("unsaved review");
+  await form.getByLabel("週期").fill("0d");
+  await form.getByLabel("說明").fill("preserve this body");
+  await openTab(editor, "建立回顧");
+  await expect(form.getByLabel("說明")).toHaveValue("preserve this body");
+  page.once("dialog", dialog => dialog.accept());
+  await openTab(editor, "總覽");
+  await openTab(editor, "回顧");
+  await openTab(editor, "+ 新增回顧");
+  await expect(form.getByLabel("說明")).toHaveValue("");
+  expect(await saveCount(page)).toBe(0);
+});

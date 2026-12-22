@@ -153,10 +153,13 @@ test.describe("Writing Tools & Lossless Guard", () => {
     // Wait for Writing editor to initialize
     await expect(editor.status).toHaveText("Ready");
 
-    // Move to the document end without racing Chromium's asynchronous
-    // selectionchange handling before the structural Enter key.
-    await editor.placeWritingCaretAt(editor.writingEditor, "end");
+    // Anchor the caret inside the final text block. A DOM range after
+    // the root's last child can map back to the heading in ProseMirror.
+    const paragraphs = editor.writingEditor.locator(":scope > p");
+    await paragraphs.filter({ hasText: /^Existing paragraph$/ }).click();
+    await page.keyboard.press("End");
     await page.keyboard.press("Enter");
+    await expect(paragraphs).toHaveText(["Existing paragraph", ""]);
 
     // Type /task to trigger the slash menu
     await page.keyboard.type("/task");

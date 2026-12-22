@@ -974,6 +974,8 @@ export function parseJournalDocument(rawText: string): ParsedDocument {
     const endDate = validateDateField("end");
     const anchorDate = validateDateField("anchor");
     const archivedDate = validateDateField("archived");
+    const createdDate = validateDateField("created");
+    const updatedDate = validateDateField("updated");
 
     let interval: string | undefined;
     if (singleValues.interval !== undefined) {
@@ -1167,6 +1169,8 @@ export function parseJournalDocument(rawText: string): ParsedDocument {
       interval,
       anchorDate,
       archivedDate,
+      createdDate,
+      updatedDate,
       outcome,
       predictionResult,
       conclusion,

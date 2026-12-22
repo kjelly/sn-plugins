@@ -15,7 +15,7 @@ export function KnowledgeView({
   onSelect,
   readOnly,
   onDirtyChange,
-  onCreate,
+  creationForm,
   onSaveEdit,
   onArchive,
   onRestore,
@@ -31,7 +31,7 @@ export function KnowledgeView({
   onSelect: (id: string | null) => void;
   readOnly: boolean;
   onDirtyChange: (dirty: boolean) => void;
-  onCreate: (type: "mistake" | "insight", title: string, refs: string[], tags: string[]) => void;
+  creationForm: React.ReactNode;
   onSaveEdit: (recordId: string, patch: { title: string; refs: string[]; tags: string[]; sections: Record<string, string> }) => string | null;
   onArchive: (recordId: string) => string | null;
   onRestore: (recordId: string) => string | null;
@@ -44,10 +44,6 @@ export function KnowledgeView({
   const filtered = items.filter((r) => matchesFilters(r, filters));
   const selected = selectedId ? items.find((r) => r.id === selectedId) : undefined;
 
-  const [creatingType, setCreatingType] = useState<"mistake" | "insight" | null>(null);
-  const [newTitle, setNewTitle] = useState("");
-  const [newRefs, setNewRefs] = useState("");
-  const [newTags, setNewTags] = useState("");
 
   const [title, setTitle] = useState("");
   const [refsText, setRefsText] = useState("");
@@ -93,43 +89,9 @@ export function KnowledgeView({
     <section className="je-section" aria-label="錯誤與原則">
       <div className="je-toolbar-row">
         <h2 className="je-subtitle">錯誤與教訓 / 可重用原則（{filtered.length}/{items.length}）</h2>
-        <div className="je-actions">
-          <button type="button" className="je-btn je-btn-primary" disabled={readOnly} onClick={() => setCreatingType("mistake")}>
-            + 錯誤與教訓
-          </button>
-          <button type="button" className="je-btn" disabled={readOnly} onClick={() => setCreatingType("insight")}>
-            + 可重用原則
-          </button>
-        </div>
       </div>
 
-      {creatingType && (
-        <div className="je-panel je-form">
-          <h3 className="je-subtitle">新增{RECORD_TYPE_LABELS[creatingType]}</h3>
-          <div className="je-form-grid">
-            <label>標題<input className="je-input" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} /></label>
-            <label>引用 ID（空白分隔）<input className="je-input" value={newRefs} onChange={(e) => setNewRefs(e.target.value)} placeholder="d-01 e-01" /></label>
-            <label>標籤<input className="je-input" value={newTags} onChange={(e) => setNewTags(e.target.value)} /></label>
-          </div>
-          <div className="je-actions">
-            <button
-              type="button"
-              className="je-btn je-btn-primary"
-              disabled={!newTitle.trim() || readOnly}
-              onClick={() => {
-                onCreate(creatingType, newTitle, newRefs.split(/\s+/).filter(Boolean), newTags.split(/\s+/).filter(Boolean));
-                setNewTitle("");
-                setNewRefs("");
-                setNewTags("");
-                setCreatingType(null);
-              }}
-            >
-              建立
-            </button>
-            <button type="button" className="je-btn je-btn-ghost" onClick={() => setCreatingType(null)}>取消</button>
-          </div>
-        </div>
-      )}
+      {creationForm}
 
       <FilterBar filters={filters} onChange={onFiltersChange} allTags={doc.allTags} statuses={["active"]} />
 

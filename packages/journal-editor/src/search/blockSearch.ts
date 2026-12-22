@@ -5,11 +5,13 @@ export interface BlockSearchQuery {
   id: string;
   /** Case-insensitive, NFC-normalized body substring; empty means any body. */
   text: string;
+  includeArchived?: boolean;
   type?: RecordType | "all";
 }
 
 export interface BlockSearchResult {
   record: JournalRecord;
+  line: number;
   /** Short excerpt around the first body match, or the title for ID-only matches. */
   snippet: string;
 }
@@ -20,6 +22,9 @@ export function normalizeBlockSearchText(value: string): string {
 
 function bodyFields(record: JournalRecord): string[] {
   const fields = [record.title, record.freeBody, record.tags.join(" "), record.status];
+  if (record.createdDate) fields.push(record.createdDate);
+  if (record.updatedDate) fields.push(record.updatedDate);
+  if (record.archivedDate) fields.push(record.archivedDate);
   if (record.reviewDate) fields.push(record.reviewDate);
   if (record.startDate) fields.push(record.startDate);
   if (record.endDate) fields.push(record.endDate);
@@ -52,14 +57,18 @@ export function searchBlocks(doc: ParsedDocument, query: BlockSearchQuery): Bloc
 
   const results: BlockSearchResult[] = [];
   for (const record of doc.records) {
+    if (record.archivedDate && !query.includeArchived) continue;
     if (type !== "all" && record.type !== type) continue;
     if (idQuery && (!record.hasExplicitId || record.id !== idQuery)) continue;
     const fields = bodyFields(record);
     if (textQuery && !fields.some((field) => normalizeBlockSearchText(field).includes(textQuery))) {
       continue;
     }
+    const offset = textQuery ? record.rawText.split(/\r?\n/).findIndex(line =>
+      normalizeBlockSearchText(line).includes(textQuery)) : 0;
     results.push({
       record,
+      line: record.headingLine + Math.max(0, offset),
       snippet: textQuery ? makeSnippet(fields, textQuery) || record.title : record.title,
     });
   }
@@ -67,6 +76,7 @@ export function searchBlocks(doc: ParsedDocument, query: BlockSearchQuery): Bloc
 }
 
 export interface BlockSearchState {
+  includeArchived?: boolean;
   id: string;
   text: string;
   type: RecordType | "all";

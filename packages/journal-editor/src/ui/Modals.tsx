@@ -31,19 +31,21 @@ function triggerDownload(filename: string, content: string, mime: string): void 
 export function ExportModal({
   doc,
   rawText,
+  supportsDownloads,
   onClose,
   onNotify,
 }: {
   doc: ParsedDocument;
   rawText: string;
+  supportsDownloads: boolean;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }) {
   const year = doc.header?.year ?? "journal";
-  const [csvPreview, setCsvPreview] = useState<{ label: string; content: string } | null>(null);
+  const [preview, setPreview] = useState<{ label: string; content: string } | null>(null);
 
   const showCsv = (label: string, content: string) => {
-    setCsvPreview({ label, content });
+    setPreview({ label, content });
     void (async () => {
       try {
         await navigator.clipboard.writeText(content);
@@ -55,11 +57,12 @@ export function ExportModal({
   };
 
   const copyMarkdown = async () => {
+    setPreview({ label: "完整 Markdown 原文", content: rawText });
     try {
       await navigator.clipboard.writeText(rawText);
       onNotify("已複製完整 Markdown 原文");
     } catch {
-      onNotify("無法存取剪貼簿，請改用下載 .md");
+      onNotify("無法存取剪貼簿，請選取下方原文手動複製");
     }
   };
 
@@ -74,13 +77,13 @@ export function ExportModal({
           注意：匯出的 .md 與 CSV 檔案皆為明文格式，請妥善保存。CSV 已自動防範試算表公式注入。
         </div>
         <div className="je-actions je-actions-wrap">
-          <button
+          {supportsDownloads && <button
             type="button"
             className="je-btn je-btn-primary"
             onClick={() => triggerDownload(`journal-${year}.md`, rawText, "text/markdown;charset=utf-8")}
           >
             下載完整原文 .md
-          </button>
+          </button>}
           <button type="button" className="je-btn" onClick={() => void copyMarkdown()}>
             複製完整原文
           </button>
@@ -95,26 +98,26 @@ export function ExportModal({
             ["歷史表 CSV", "history", exportHistoryCsv(doc)],
           ] as Array<[string, string, string]>).map(([label, key, content]) => (
             <span key={key} className="je-inline-form">
-              <button
+              {supportsDownloads && <button
                 type="button"
                 className="je-btn"
                 onClick={() => triggerDownload(`journal-${year}-${key}.csv`, content, "text/csv;charset=utf-8")}
               >
                 下載{label}
-              </button>
+              </button>}
               <button type="button" className="je-btn je-btn-ghost" onClick={() => showCsv(label, content)}>
                 複製{label}
               </button>
             </span>
           ))}
         </div>
-        {csvPreview && (
+        {preview && (
           <div className="je-subpanel">
             <div className="je-panel-head">
-              <h3 className="je-subtitle">已載入{csvPreview.label}</h3>
-              <button type="button" className="je-btn je-btn-ghost" onClick={() => setCsvPreview(null)}>清除</button>
+              <h3 className="je-subtitle">已載入{preview.label}</h3>
+              <button type="button" className="je-btn je-btn-ghost" onClick={() => setPreview(null)}>清除</button>
             </div>
-            <textarea className="je-textarea je-mono" readOnly value={csvPreview.content} aria-label={csvPreview.label} />
+            <textarea className="je-textarea je-mono" readOnly value={preview.content} aria-label={preview.label} />
           </div>
         )}
       </div>
@@ -221,16 +224,19 @@ export function CarryOverModal({
 }
 
 export function BlockPreviewModal({
+  year,
   record,
   onClose,
   onNotify,
 }: {
+  year?: number;
   record: JournalRecord;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const block = record.rawText;
+  const source = `${year ?? "未知"} 年日誌，${extractionTypeLabel(record.type)} ID ${record.id || record.parseKey}`;
   const copyBlock = async () => {
     try {
       await navigator.clipboard.writeText(block);
@@ -250,13 +256,15 @@ export function BlockPreviewModal({
           <button type="button" className="je-btn je-btn-ghost" onClick={onClose}>關閉</button>
         </div>
         <p className="je-muted">
-          {extractionTypeLabel(record.type)} · ID {record.id} · 原文 L{record.range.startLine}–L{record.range.endLine}
+          {source} · 原文 L{record.range.startLine}–L{record.range.endLine}
         </p>
         <div className="je-actions">
           <button type="button" className="je-btn je-btn-primary" onClick={() => void copyBlock()}>
             複製區塊 Markdown
           </button>
         </div>
+        <p className="je-muted">建立 {record.createdDate ?? "未知"} · 修改 {record.updatedDate ?? "未知"}</p>
+        <label>純文字來源<input className="je-input" readOnly value={source} onFocus={e => e.target.select()} /></label>
         <h3 className="je-subtitle">閱讀預覽</h3>
         <div className="je-preview">
           <SafeMarkdownPreview text={block} />
@@ -290,6 +298,8 @@ export function ExtractKnowledgeModal({
   const [conditions, setConditions] = useState("");
   const [evidence, setEvidence] = useState("");
   const [nextStep, setNextStep] = useState("");
+  const evidenceSource = useRef<HTMLTextAreaElement>(null);
+  const [confirmedMarkdown, setConfirmedMarkdown] = useState<string | null>(null);
   const [knowledgeCode, setKnowledgeCode] = useState("");
   const [extractionDate, setExtractionDate] = useState(today);
   const [recordedCodes, setRecordedCodes] = useState<string[]>(() =>
@@ -337,6 +347,7 @@ export function ExtractKnowledgeModal({
 
   const recordExtraction = () => {
     if (!generated.ok || readOnly || !code || duplicate) return;
+    if (confirmedMarkdown !== generated.markdown) return;
     if (onRecord({ knowledgeCode: code, extractionTitle: title.trim() })) {
       setRecordedCodes((prev) => (prev.includes(code) ? prev : [...prev, code]));
       savedSignatureRef.current = draftSignature;
@@ -364,6 +375,16 @@ export function ExtractKnowledgeModal({
           {open ? "（尚未結案，輸出會標示待驗證與限制）" : ""}
         </p>
         {readOnly && <div className="je-banner je-banner-warn">目前為唯讀模式，仍可產生並複製 Markdown，但不會回寫來源。</div>}
+        <details>
+          <summary>從本區塊選取證據</summary>
+          <textarea ref={evidenceSource} className="je-textarea" aria-label="證據來源" readOnly value={record.rawText} />
+          <button type="button" className="je-btn" onClick={() => {
+            const source = evidenceSource.current;
+            if (!source || source.selectionStart === source.selectionEnd) return;
+            const excerpt = source.value.slice(source.selectionStart, source.selectionEnd);
+            setEvidence(previous => previous ? previous + "\n" + excerpt : excerpt);
+          }}>加入選取文字至證據摘要</button>
+        </details>
         <div className="je-form-grid">
           <label>
             提煉筆記標題*
@@ -412,6 +433,12 @@ export function ExtractKnowledgeModal({
         ) : (
           <p className="je-empty">補齊必填欄位後即可預覽。</p>
         )}
+        {generated.ok && !readOnly && (
+          <label><input type="checkbox" checked={confirmedMarkdown === generated.markdown}
+            onChange={e => setConfirmedMarkdown(e.target.checked ? generated.markdown : null)} />
+            我已另存這份獨立筆記，可在來源記錄提煉
+          </label>
+        )}
         <div className="je-actions je-actions-wrap">
           <button type="button" className="je-btn" disabled={!generated.ok} onClick={() => void copyExtraction()}>
             複製提煉筆記
@@ -419,7 +446,7 @@ export function ExtractKnowledgeModal({
           <button
             type="button"
             className="je-btn je-btn-primary"
-            disabled={!generated.ok || readOnly || code.length === 0 || duplicate}
+            disabled={!generated.ok || confirmedMarkdown !== generated.markdown || readOnly || code.length === 0 || duplicate}
             onClick={recordExtraction}
           >
             記錄提煉

@@ -65,13 +65,17 @@ export function buildExtractionMarkdown(
     return { ok: false, error: `無效的提煉日期：${extractionDate}` };
   }
 
+  if (!record.hasExplicitId || !year) return { ok: false, error: "提煉需要來源年度與紀錄 ID" };
+  if (Object.values(content).some(value => /@(journal|review|snooze|interval|anchor)\(/i.test(value ?? ""))) {
+    return { ok: false, error: "請移除日誌宣告與排程標記後再提煉" };
+  }
   const open = isOpenRecord(record);
   const conditions = content.conditions?.trim() || (open ? "待驗證（來源尚未結案）" : "（未填寫）");
   const evidence = content.evidence?.trim() || (open ? "待驗證（來源尚未結案，證據待補）" : "（未填寫）");
   const nextStep = content.nextStep?.trim() || "（未填寫）";
-  const yearLabel = year === undefined ? "未知年度日誌" : `${year} 年日誌`;
+  const yearLabel = `${year} 年日誌`;
   const sourceLine = `${yearLabel}，${extractionTypeLabel(record.type)} ID ${record.id}`;
-  const statusLine = open ? "\n- 來源狀態：尚未結案，保留待驗證與限制" : "";
+  const statusLine = open ? "\n- 來源狀態：尚未結案，保留待驗證與限制" : !content.evidence?.trim() ? "\n- 待驗證：尚未提供證據，請保留限制。" : "";
 
   const markdown = [
     `# ${title}`,

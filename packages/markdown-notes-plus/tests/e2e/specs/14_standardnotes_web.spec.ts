@@ -1,5 +1,8 @@
+import { readFile } from "node:fs/promises";
+import { hostEditor } from "../../../../../scripts/host-editor.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+const target = hostEditor();
 const standardNotesUrl = process.env.E2E_STANDARDNOTES_WEB_URL;
 const editorPort = Number(process.env.E2E_PORT ?? 5173);
 const editorOrigin = process.env.E2E_EDITOR_ORIGIN ?? `http://127.0.0.1:${editorPort}`;
@@ -154,7 +157,7 @@ async function installEditor(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Close preferences" }).click();
 }
 
-async function createNoteAndSelectEditor(page: Page): Promise<void> {
+async function createNoteAndSelectEditor(page: Page, title?: string): Promise<void> {
   const createNote = await firstVisible(page, [
     '[aria-label^="Create a new note"]',
     'button[title="Create new note"]',
@@ -162,19 +165,21 @@ async function createNoteAndSelectEditor(page: Page): Promise<void> {
   if (!createNote) throw new Error("Standard Notes create-note action was not found");
   await createNote.click();
 
+  // Some hosts omit body previews for external components. A test title
+  // locates the note without depending on an editor-specific preview.
+  if (title) await page.locator("#note-title-editor").fill(title);
   const changeEditor = await firstVisible(page, [
     '[aria-label^="Change note type"]',
     'button[title="Change note type"]',
   ]);
   if (!changeEditor) throw new Error("Standard Notes change-note-type action was not found");
   await changeEditor.click();
-  await page.getByText("Markdown Notes+", { exact: true }).last().click();
+  await page.getByText(target.name, { exact: true }).last().click();
 }
 
 async function createAnotherNoteAndReopenByMarker(page: Page, marker: string): Promise<void> {
-  // The note preview is rendered by the real host outside the component
-  // iframe. Its appearance proves that Standard Notes has accepted the save,
-  // rather than merely observing the editor's local DOM.
+  // Locate the original note using its title or host preview. The caller
+  // verifies the editor content independently after reopening.
   const savedNoteEntry = page.getByText(marker, { exact: false }).first();
   await expect(savedNoteEntry).toBeVisible({ timeout: 20_000 });
 
@@ -184,6 +189,7 @@ async function createAnotherNoteAndReopenByMarker(page: Page, marker: string): P
   ]);
   if (!createNote) throw new Error("Standard Notes create-note action was not found while reopening a saved note");
   await createNote.click();
+  await expect(page.locator(`iframe[src^="${editorUrl}"]`)).toHaveCount(0);
   await expect(savedNoteEntry).toBeVisible({ timeout: 20_000 });
   await savedNoteEntry.click();
 }
@@ -212,6 +218,38 @@ test.describe("Standard Notes Web host integration", () => {
   // the host's ~40 MB bundle. Subsequent runs are much faster.
   test.setTimeout(120_000);
   test.skip(!standardNotesUrl, "Set E2E_STANDARDNOTES_WEB_URL to a running Standard Notes Web fork.");
+
+  if (target.key === "journal-editor") {
+    test("installs Journal Editor, persists a journal and honors host locking", async ({ page }) => {
+      const marker = `Journal Web ${Date.now()}`;
+      await page.goto(standardNotesUrl!);
+      await prepareOfflineWorkspace(page);
+      await installEditor(page);
+      await createNoteAndSelectEditor(page, marker);
+      await approveEditorActivationIfNeeded(page);
+      const frame = page.frameLocator(`iframe[src^="${editorUrl}"]`);
+      await frame.getByRole("button", { name: "建立日誌", exact: true }).click({ timeout: 20000 });
+      const sourceTab = frame.getByRole("button", { name: "原文", exact: true });
+      await sourceTab.click();
+      const source = frame.getByLabel("Markdown 原文", { exact: true });
+      const text = (await source.inputValue()).replace(/^# .*/m, "# " + marker);
+      expect(text).toContain("@journal(1)");
+      await source.fill(text);
+      await frame.getByRole("button", { name: "套用原文變更" }).click();
+      await expect(frame.locator(".je-save-sent")).toBeVisible();
+      await createAnotherNoteAndReopenByMarker(page, marker);
+      await sourceTab.click({ timeout: 15000 });
+      await expect(source).toHaveValue(text);
+      const [download] = await Promise.all([
+        page.waitForEvent("download", { timeout: 10000 }),
+        frame.getByRole("button", { name: "下載明文 .md" }).click({ timeout: 5000 }),
+      ]);
+      expect(await readFile(await download.path(), "utf8")).toBe(text);
+      await preventEditingInHost(page);
+      await expect(source).toHaveJSProperty("readOnly", true);
+    });
+    return;
+  }
 
   test("installs Markdown Notes+ and honors the real host's read-only lock", async ({ page }) => {
     await page.goto(standardNotesUrl!);
@@ -303,7 +341,7 @@ test.describe("Standard Notes Web host integration", () => {
     await page.goto(standardNotesUrl!);
     await prepareOfflineWorkspace(page);
     await installEditor(page);
-    await createNoteAndSelectEditor(page);
+    await createNoteAndSelectEditor(page, marker);
     await approveEditorActivationIfNeeded(page);
 
     const editorFrame = page.frameLocator(`iframe[src^="${editorUrl}"]`);

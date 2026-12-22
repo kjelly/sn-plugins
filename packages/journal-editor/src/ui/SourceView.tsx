@@ -41,7 +41,7 @@ export function SourceView({
   /** Applies a draft against the note/version it was authored on. */
   onApplySource: (nextText: string, guard: SourceDraftGuard) => boolean;
   onFillMissingId: (parseKey: string) => void;
-  onDownloadMarkdown: () => void;
+  onDownloadMarkdown?: () => void;
   blockSearch: BlockSearchState;
   onBlockSearchChange: (next: BlockSearchState) => void;
   onOpenRecord: (record: JournalRecord) => void;
@@ -178,7 +178,7 @@ export function SourceView({
           {searchStatus && <span className="je-muted">{searchStatus}</span>}
         </div>
         <div className="je-actions">
-          <button type="button" className="je-btn" onClick={onDownloadMarkdown}>下載 .md</button>
+          {onDownloadMarkdown && <button type="button" className="je-btn" onClick={onDownloadMarkdown}>下載明文 .md</button>}
           <button
             type="button"
             className="je-btn je-btn-primary"
@@ -280,23 +280,25 @@ export function SourceView({
               </select>
             </label>
           </div>
+          <label><input type="checkbox" checked={blockSearch.includeArchived ?? false}
+            onChange={e => onBlockSearchChange({ ...blockSearch, includeArchived: e.target.checked })} />含封存區塊</label>
           {dirty && <p className="je-muted">草稿尚未套用；搜尋結果以目前已解析的文件版本為準。</p>}
           {hasBlockQuery && (
             searchResults.length === 0 ? (
               <p className="je-empty">無符合的區塊。</p>
             ) : (
               <ul className="je-list">
-                {searchResults.map(({ record, snippet }) => (
+                {searchResults.map(({ record, snippet, line }) => (
                   <li key={record.parseKey} className="je-list-item">
                     <div>
                       <span className="je-badge">{RECORD_TYPE_LABELS[record.type]}</span>{" "}
-                      <span className="je-muted">{record.id}</span>{" "}
+                      <span className="je-muted">{parsed.header?.year} · {record.id}</span>{" "}
                       <strong>{record.title}</strong>
                       <div className="je-muted">{snippet}</div>
                     </div>
                     <div className="je-actions">
-                      <button type="button" className="je-btn je-btn-ghost" onClick={() => scrollToLine(record.headingLine)}>
-                        原文 L{record.headingLine}
+                      <button type="button" className="je-btn je-btn-ghost" onClick={() => scrollToLine(line)}>
+                        原文 L{line}
                       </button>
                       <button type="button" className="je-btn je-btn-ghost" onClick={() => onPreviewBlock(record)}>
                         預覽區塊

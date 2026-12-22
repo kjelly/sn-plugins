@@ -43,6 +43,10 @@ class StandardNotesEditorKit {
     });
   }
 
+  get supportsDownloads(): boolean {
+    return this.relay.environment === "web" && /Chrome\//.test(navigator.userAgent);
+  }
+
   saveItemWithPresave(note: HostNote, presave?: () => void): void {
     this.relay.saveItemWithPresave(note as unknown as RelaySaveNote, presave);
   }
@@ -72,6 +76,7 @@ export const createEditorKit: EditorKitFactory = (delegate, options) => {
 
   const kit = new StandardNotesEditorKit(delegate, options);
   return {
+    get supportsDownloads() { return kit.supportsDownloads; },
     saveItemWithPresave(note, presave) {
       kit.saveItemWithPresave(note, presave);
     },

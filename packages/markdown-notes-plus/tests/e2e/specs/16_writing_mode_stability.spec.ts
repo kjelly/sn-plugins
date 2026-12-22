@@ -445,8 +445,11 @@ test.describe("Writing mode stability contract", () => {
     await page.keyboard.type("After empty item");
     await expectWritingStable(page, editor);
 
-    await host.setNote("- First item\n- Second item\n", "writing-list-backspace", false);
+    // setNote posts a message. Wait for the new document before placing
+    // the caret, since the previous list also contains a second paragraph.
+    await host.setNote("- Backspace fixture\n- Second item\n", "writing-list-backspace", false);
     items = editor.writingEditor.locator("li p");
+    await expect(items).toHaveText(["Backspace fixture", "Second item"]);
     await placeCaretAt(items.nth(1), "start");
     await page.keyboard.press("Backspace");
     await expectWritingStable(page, editor);

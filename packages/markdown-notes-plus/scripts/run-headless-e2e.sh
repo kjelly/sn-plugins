@@ -24,8 +24,7 @@ VITE_START_TIME=""
 APPIUM_START_TIME=""
 EMULATOR_START_TIME=""
 
-mkdir -p /tmp/android-logs
-RUN_LOG_DIR="$(mktemp -d "/tmp/android-logs/run-$(date +%Y%m%dT%H%M%S)-XXXXXX")"
+RUN_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/android-run-$(date +%Y%m%dT%H%M%S)-XXXXXX")"
 VITE_LOG="${RUN_LOG_DIR}/vite.log"
 APPIUM_LOG="${RUN_LOG_DIR}/appium.log"
 EMULATOR_LOG="${RUN_LOG_DIR}/emulator.log"
@@ -268,10 +267,13 @@ if [[ ! -x "${ROOT_DIR}/node_modules/.bin/wdio" ]] || [[ ! -x "${ROOT_DIR}/node_
 fi
 
 # Ensure uiautomator2 driver is registered in Appium
-if ! npx appium driver list --installed 2>/dev/null | grep -q "uiautomator2"; then
+if ! npx appium driver list --installed --json 2>/dev/null | grep -q "uiautomator2"; then
   echo "Installing Appium uiautomator2 driver..."
   npx appium driver install uiautomator2 2>/dev/null || true
 fi
+
+TARGET="$(node --input-type=module -e 'import {hostEditor} from "../../scripts/host-editor.ts"; console.log(hostEditor().key)')"
+bash "${SCRIPT_DIR}/build-host-editor.sh"
 
 echo "=== [2/6] Checking Android Device / Emulator ==="
 DEVICE_LIST=$(adb devices 2>/dev/null | grep -w "device" || true)
@@ -285,7 +287,7 @@ if [[ -z "${DEVICE_LIST}" ]]; then
     exit 1
   fi
 
-  "${EMULATOR_BIN}" -avd "${AVD_NAME}" \
+  "${EMULATOR_BIN}" -read-only -avd "${AVD_NAME}" \
     -no-window \
     -no-audio \
     -no-boot-anim \
@@ -322,7 +324,10 @@ adb install -r "${APK_PATH}"
 establish_notification_permission
 
 echo "=== [4/6] Starting Local Editor Server (Port: ${PORT}) ==="
-"${ROOT_DIR}/node_modules/.bin/vite" --host 0.0.0.0 --port "${PORT}" --strictPort > "${VITE_LOG}" 2>&1 &
+(
+  cd "${ROOT_DIR}/../${TARGET}"
+  exec ./node_modules/.bin/vite preview --host 127.0.0.1 --port "${PORT}" --strictPort
+) > "${VITE_LOG}" 2>&1 &
 VITE_PID=$!
 VITE_START_TIME="$(proc_start_time "${VITE_PID}")"
 
@@ -333,24 +338,14 @@ for i in {1..30}; do
     print_logs
     exit 1
   fi
-  if manifest="$(curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/ext.json" 2>/dev/null)" \
+  if manifest="$(curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/e2e/android.ext.json" 2>/dev/null)" \
     && printf '%s' "${manifest}" \
-      | EXPECTED_IDENTIFIER="org.standardnotes.markdown-notes-plus" \
-        EXPECTED_NAME="Markdown Notes+" \
-        EXPECTED_CONTENT_TYPE="SN|Component" \
-        EXPECTED_AREA="editor-editor" \
-        EXPECTED_URL="${EXPECTED_MANIFEST_URL}" \
-        node --input-type=module -e '
+      | EXPECTED_URL="${EXPECTED_MANIFEST_URL}" node --input-type=module -e '
           import fs from "node:fs";
-
+          import { hostEditor } from "../../scripts/host-editor.ts";
+          const {identifier, name} = hostEditor();
           const manifest = JSON.parse(fs.readFileSync(0, "utf8"));
-          const expected = {
-            identifier: process.env.EXPECTED_IDENTIFIER,
-            name: process.env.EXPECTED_NAME,
-            content_type: process.env.EXPECTED_CONTENT_TYPE,
-            area: process.env.EXPECTED_AREA,
-            url: process.env.EXPECTED_URL,
-          };
+          const expected = {identifier, name, content_type: "SN|Component", area: "editor-editor", url: process.env.EXPECTED_URL};
           for (const [key, value] of Object.entries(expected)) {
             if (manifest[key] !== value) {
               throw new Error(`manifest ${key} mismatch: expected ${value}, got ${manifest[key]}`);
@@ -370,7 +365,7 @@ for i in {1..30}; do
 done
 
 echo "=== [5/6] Starting Appium Server (Port: ${APPIUM_PORT}) ==="
-"${ROOT_DIR}/node_modules/.bin/appium" --port "${APPIUM_PORT}" --relaxed-security > "${APPIUM_LOG}" 2>&1 &
+"${ROOT_DIR}/node_modules/.bin/appium" --address 127.0.0.1 --port "${APPIUM_PORT}" --allow-insecure=uiautomator2:chromedriver_autodownload > "${APPIUM_LOG}" 2>&1 &
 APPIUM_PID=$!
 APPIUM_START_TIME="$(proc_start_time "${APPIUM_PID}")"
 

@@ -1,4 +1,4 @@
-import { compareDates, generateUuid, getLocalToday, isValidLocalDate } from "../model/dates.ts";
+import { compareDates, generateUuid, getLocalToday, isValidLocalDate, parseInterval } from "../model/dates.ts";
 import {
   SINGLE_VALUE_KEYS,
   VALID_CONCLUSIONS,
@@ -428,7 +428,14 @@ function patchBinaryPredictionBody(
   return nextLines.join("\n").trim();
 }
 
-function replaceRecordSlice(record: JournalRecord, updatedRaw: string, description: string, eventId?: string): CommandResult {
+function replaceRecordSlice(record: JournalRecord, updatedRaw: string, description: string, eventId?: string, today = getLocalToday()): CommandResult {
+  // The parser verified a single metadata token. Skip the title and
+  // replace only that first occurrence, leaving body examples untouched.
+  if (record.updatedDate && updatedRaw !== record.rawText) {
+    const token = `@updated(${record.updatedDate})`;
+    const at = updatedRaw.indexOf(token, updatedRaw.indexOf("\n") + 1);
+    if (at >= 0) updatedRaw = updatedRaw.slice(0, at) + `@updated(${today})` + updatedRaw.slice(at + token.length);
+  }
   return {
     ok: true,
     edit: {
@@ -499,6 +506,9 @@ export function buildCreateRecordCommand(doc: ParsedDocument, input: CreateRecor
     return { ok: false, error: `ID「${id}」已存在` };
   }
 
+  if (input.interval && !parseInterval(input.interval)) {
+    return { ok: false, error: "週期請填正整數與 d、w、m 或 y" };
+  }
   if (input.reviewDate && !isValidLocalDate(input.reviewDate)) {
     return { ok: false, error: `回顧日格式無效：${input.reviewDate}` };
   }
@@ -513,7 +523,8 @@ export function buildCreateRecordCommand(doc: ParsedDocument, input: CreateRecor
       ? "planned"
       : "active";
 
-  const metaParts = [`@type(${input.type})`, `@id(${id})`, `@status(${defaultStatus})`];
+  const today = getLocalToday(now);
+  const metaParts = [`@type(${input.type})`, `@id(${id})`, `@status(${defaultStatus})`, `@created(${today})`, `@updated(${today})`];
   if (input.startDate) metaParts.push(`@start(${input.startDate})`);
   if (input.reviewDate) metaParts.push(`@review(${input.reviewDate})`);
   if (input.interval) metaParts.push(`@interval(${input.interval})`);
@@ -541,7 +552,6 @@ export function buildCreateRecordCommand(doc: ParsedDocument, input: CreateRecor
     parts.push("", "### 二元預測", formatBinaryPredictionBody(input.prediction, le));
   }
 
-  const today = getLocalToday(now);
   const evId = makeEventId();
   parts.push(
     "",
@@ -571,6 +581,9 @@ export function buildUpdateRecordCommand(doc: ParsedDocument, recordId: string, 
   const record = found.record;
   const le = doc.lineEnding;
 
+  if (patch.interval && !parseInterval(patch.interval)) {
+    return { ok: false, error: "週期請填正整數與 d、w、m 或 y" };
+  }
   if (patch.reviewDate !== undefined && patch.reviewDate !== "" && !isValidLocalDate(patch.reviewDate)) {
     return { ok: false, error: `回顧日格式無效：${patch.reviewDate}` };
   }
@@ -700,7 +713,7 @@ export function buildSubmitDecisionCommand(
     formatEventBlock(today, evId, "submit", summary, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `提交決策「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `提交決策「${record.title}」`, evId, today);
 }
 
 export function buildCompleteDecisionReviewCommand(
@@ -763,7 +776,7 @@ export function buildCompleteDecisionReviewCommand(
     formatEventBlock(today, evId, "review", `完成回顧（結果：${input.outcome}）`, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `完成決策回顧「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `完成決策回顧「${record.title}」`, evId, today);
 }
 
 export function buildReopenDecisionCommand(
@@ -814,7 +827,7 @@ export function buildReopenDecisionCommand(
     formatEventBlock(today, evId, "reopen", `重開決策，下次檢視 ${input.newReviewDate}`, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `重開決策「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `重開決策「${record.title}」`, evId, today);
 }
 
 export function buildCancelDecisionCommand(
@@ -844,7 +857,7 @@ export function buildCancelDecisionCommand(
     formatEventBlock(today, evId, "cancel", "取消決策", input.reason?.trim() ? [`reason: ${input.reason.trim()}`] : [], le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `取消決策「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `取消決策「${record.title}」`, evId, today);
 }
 
 // ---------- Experiment state machine ----------
@@ -890,7 +903,7 @@ export function buildStartExperimentCommand(
     formatEventBlock(today, evId, "start", "開始實驗並凍結原始設計", details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `開始實驗「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `開始實驗「${record.title}」`, evId, today);
 }
 
 export function buildPauseExperimentCommand(
@@ -921,7 +934,7 @@ export function buildPauseExperimentCommand(
     formatEventBlock(today, evId, "pause", "暫停實驗", input.reason?.trim() ? [`reason: ${input.reason.trim()}`] : [], le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `暫停實驗「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `暫停實驗「${record.title}」`, evId, today);
 }
 
 export function buildResumeExperimentCommand(
@@ -963,7 +976,7 @@ export function buildResumeExperimentCommand(
     formatEventBlock(today, evId, "resume", "恢復實驗", details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `恢復實驗「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `恢復實驗「${record.title}」`, evId, today);
 }
 
 export function buildExperimentStageReviewCommand(
@@ -1003,7 +1016,7 @@ export function buildExperimentStageReviewCommand(
     formatEventBlock(today, evId, "stage-review", `階段回顧，下次 ${input.nextReviewDate}`, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `階段回顧「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `階段回顧「${record.title}」`, evId, today);
 }
 
 function optionsDateOrUndefined(s?: string): string | undefined {
@@ -1060,7 +1073,7 @@ export function buildAddObservationCommand(
 
   const le = doc.lineEnding;
   const updated = appendLineToH3List(record.rawText, "觀察", tokens.join(" "), le);
-  return replaceRecordSlice(record, updated, `新增觀察至「${record.title}」`);
+  return replaceRecordSlice(record, updated, `新增觀察至「${record.title}」`, undefined, getLocalToday(input.now));
 }
 
 export function buildCorrectObservationCommand(
@@ -1133,7 +1146,7 @@ export function buildCorrectObservationCommand(
     ),
     le,
   );
-  return replaceRecordSlice(record, updated, `更正觀察 ${obs.id}`, evId);
+  return replaceRecordSlice(record, updated, `更正觀察 ${obs.id}`, evId, today);
 }
 
 export function buildCompleteExperimentCommand(
@@ -1198,7 +1211,7 @@ export function buildCompleteExperimentCommand(
     ),
     le,
   );
-  return replaceRecordSlice(record, updated, `結案實驗「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `結案實驗「${record.title}」`, evId, today);
 }
 
 export function buildAbandonExperimentCommand(
@@ -1237,7 +1250,7 @@ export function buildAbandonExperimentCommand(
     formatEventBlock(today, evId, "abandon", "中止實驗", [`reason: ${input.reason.trim()}`, `endDate: ${endDate}`], le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `中止實驗「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `中止實驗「${record.title}」`, evId, today);
 }
 
 // ---------- Review Queue & general review commands ----------
@@ -1277,7 +1290,7 @@ export function buildSnoozeCommand(
     formatEventBlock(input.today, evId, "snooze", `延後至 ${computed.date}`, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `延後「${record.title}」至 ${computed.date}`, evId);
+  return replaceRecordSlice(record, updated, `延後「${record.title}」至 ${computed.date}`, evId, input.today);
 }
 
 export function buildRescheduleCommand(
@@ -1316,7 +1329,7 @@ export function buildRescheduleCommand(
     formatEventBlock(input.today, evId, "reschedule", `改期至 ${input.newReviewDate}`, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `改期「${record.title}」至 ${input.newReviewDate}`, evId);
+  return replaceRecordSlice(record, updated, `改期「${record.title}」至 ${input.newReviewDate}`, evId, input.today);
 }
 
 export function buildCompleteReviewCommand(
@@ -1361,7 +1374,7 @@ export function buildCompleteReviewCommand(
       formatEventBlock(input.today, evId, "complete", `完成循環回顧，下次 ${next.result.nextDate}`, details, le, nowIso(now)),
       le,
     );
-    return replaceRecordSlice(record, updated, `完成循環回顧「${record.title}」`, evId);
+    return replaceRecordSlice(record, updated, `完成循環回顧「${record.title}」`, evId, input.today);
   }
 
   let updated = updateMetadataInRecordBlock(record.rawText, le, {
@@ -1377,7 +1390,7 @@ export function buildCompleteReviewCommand(
     formatEventBlock(input.today, evId, "complete", "完成單次回顧", details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `完成回顧「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `完成回顧「${record.title}」`, evId, input.today);
 }
 
 export function buildSkipReviewCommand(
@@ -1422,7 +1435,7 @@ export function buildSkipReviewCommand(
     formatEventBlock(input.today, evId, "skip", `跳過本期，下次 ${next.result.nextDate}`, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `跳過回顧「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `跳過回顧「${record.title}」`, evId, input.today);
 }
 
 /**
@@ -1464,7 +1477,7 @@ export function buildExtractKnowledgeCommand(
     formatEventBlock(input.today, evId, "extract", `提煉知識「${title || code}」`, details, le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `記錄提煉「${title || code}」（${code}）`, evId);
+  return replaceRecordSlice(record, updated, `記錄提煉「${title || code}」（${code}）`, evId, input.today);
 }
 
 export function buildCancelReviewCommand(
@@ -1487,7 +1500,7 @@ export function buildCancelReviewCommand(
     formatEventBlock(input.today, evId, "cancel", "取消回顧", input.reason?.trim() ? [`reason: ${input.reason.trim()}`] : [], le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `取消回顧「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `取消回顧「${record.title}」`, evId, input.today);
 }
 
 export function buildReopenReviewCommand(
@@ -1518,7 +1531,7 @@ export function buildReopenReviewCommand(
     formatEventBlock(input.today, evId, "reopen", "重開回顧", input.reason?.trim() ? [`reason: ${input.reason.trim()}`] : [], le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `重開回顧「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `重開回顧「${record.title}」`, evId, input.today);
 }
 
 // ---------- Archive / Restore (P1 & general) ----------
@@ -1542,7 +1555,7 @@ export function buildArchiveRecordCommand(
     formatEventBlock(input.today, evId, "archive", "封存紀錄", [], le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `封存紀錄「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `封存紀錄「${record.title}」`, evId, input.today);
 }
 
 export function buildRestoreRecordCommand(
@@ -1564,7 +1577,7 @@ export function buildRestoreRecordCommand(
     formatEventBlock(input.today, evId, "restore", "還原封存紀錄", [], le, nowIso(now)),
     le,
   );
-  return replaceRecordSlice(record, updated, `還原紀錄「${record.title}」`, evId);
+  return replaceRecordSlice(record, updated, `還原紀錄「${record.title}」`, evId, input.today);
 }
 
 // ---------- Fill missing IDs & Carry-over paste ----------

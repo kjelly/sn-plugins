@@ -25,7 +25,7 @@ export function ExperimentsView({
   onSelect,
   readOnly,
   onDirtyChange,
-  onCreate,
+  creationForm,
   onSaveEdit,
   onStart,
   onPause,
@@ -51,7 +51,7 @@ export function ExperimentsView({
   onSelect: (id: string | null) => void;
   readOnly: boolean;
   onDirtyChange: (dirty: boolean) => void;
-  onCreate: (title: string, startDate: string, reviewDate: string, tags: string[]) => void;
+  creationForm: React.ReactNode;
   onSaveEdit: (recordId: string, patch: {
     title: string;
     startDate: string;
@@ -80,11 +80,6 @@ export function ExperimentsView({
   const filtered = experiments.filter((r) => matchesFilters(r, filters));
   const selected = selectedId ? experiments.find((r) => r.id === selectedId) : undefined;
 
-  const [creating, setCreating] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newStart, setNewStart] = useState(getLocalToday());
-  const [newReview, setNewReview] = useState("");
-  const [newTags, setNewTags] = useState("");
 
   const [title, setTitle] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -164,38 +159,9 @@ export function ExperimentsView({
           )}
           <h2 className="je-subtitle">實驗紀錄（{filtered.length}/{experiments.length}）</h2>
         </div>
-        <button type="button" className="je-btn je-btn-primary" disabled={readOnly} onClick={() => setCreating((v) => !v)}>
-          + 新增實驗
-        </button>
       </div>
 
-      {creating && (
-        <div className="je-panel je-form">
-          <div className="je-form-grid">
-            <label>標題<input className="je-input" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="例：比較兩種整理流程" /></label>
-            <label>開始日<input type="date" className="je-input" value={newStart} onChange={(e) => setNewStart(e.target.value)} /></label>
-            <label>回顧日<input type="date" className="je-input" value={newReview} onChange={(e) => setNewReview(e.target.value)} /></label>
-            <label>標籤<input className="je-input" value={newTags} onChange={(e) => setNewTags(e.target.value)} /></label>
-          </div>
-          <div className="je-actions">
-            <button
-              type="button"
-              className="je-btn je-btn-primary"
-              disabled={!newTitle.trim() || readOnly}
-              onClick={() => {
-                onCreate(newTitle, newStart, newReview, newTags.split(/\s+/).filter(Boolean));
-                setNewTitle("");
-                setNewReview("");
-                setNewTags("");
-                setCreating(false);
-              }}
-            >
-              建立規劃中實驗
-            </button>
-            <button type="button" className="je-btn je-btn-ghost" onClick={() => setCreating(false)}>取消</button>
-          </div>
-        </div>
-      )}
+      {creationForm}
 
       <FilterBar
         filters={filters}

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { CreateRecordForm } from "./CreateRecordForm.tsx";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   buildAbandonExperimentCommand,
   buildAddObservationCommand,
@@ -78,6 +79,7 @@ export function App() {
     saveStatus: "idle",
     saveCount: 0,
     hostConfirmed: false,
+    supportsDownloads: false,
   });
   const [themeTick, setThemeTick] = useState(0);
   const [today, setToday] = useState(() => getLocalToday());
@@ -88,12 +90,13 @@ export function App() {
   const [returnToQueue, setReturnToQueue] = useState(false);
   const savedQueueScrollRef = useRef<number>(0);
   const [jumpToLine, setJumpToLine] = useState<number | null>(null);
+  const [creationDirty, setCreationDirty] = useState(false);
   const [formDirty, setFormDirty] = useState(false);
   const [sourceDirty, setSourceDirty] = useState(false);
   const sourceScrollRef = useRef(0);
   const [blockSearch, setBlockSearch] = useState<BlockSearchState>(emptyBlockSearch);
   const [previewBlock, setPreviewBlock] = useState<JournalRecord | null>(null);
-  const [extractRecordId, setExtractRecordId] = useState<string | null>(null);
+  const [extraction, setExtraction] = useState<{ record: JournalRecord; year?: number } | null>(null);
   const extractGuardRef = useRef<SourceDraftGuard | null>(null);
   const [toast, setToast] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
@@ -117,17 +120,19 @@ export function App() {
   }, [toast]);
 
   // Mount store subscription, host bridge, and theme bridge.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const unsub = store.subscribe((next) => {
       if (next.noteUuid !== lastNoteUuidRef.current) {
         lastNoteUuidRef.current = next.noteUuid;
         setSelectedId(null);
         setFormDirty(false);
+        setCreationDirty(false);
         setSourceDirty(false);
         sourceScrollRef.current = 0;
         setBlockSearch(emptyBlockSearch());
+        setExportOpen(false);
         setPreviewBlock(null);
-        setExtractRecordId(null);
+        setExtraction(null);
         extractGuardRef.current = null;
         setReturnToQueue(false);
         setHeaderPreviewOpen(false);
@@ -208,6 +213,18 @@ export function App() {
     return true;
   };
 
+  const creationForm = (...types: RecordType[]) => (
+    <CreateRecordForm types={types} readOnly={structuredDisabled} onDirtyChange={setCreationDirty}
+      onCreate={input => {
+        const result = buildCreateRecordCommand(doc, input);
+        if (!commitCommand(result)) return false;
+        // Creating a record must not replace an unrelated unsaved detail form.
+        if (!formDirty && result.ok && result.edit.recordId) setSelectedId(result.edit.recordId);
+        return true;
+      }}
+    />
+  );
+
   const saveRecordEdit = (recordId: string, patch: UpdateRecordPatch): string | null => {
     if (!commitCommand(buildUpdateRecordCommand(doc, recordId, patch), recordId)) return null;
     return store.getSnapshot().parsed.records.find((record) => record.id === recordId)?.rawText ?? null;
@@ -261,8 +278,8 @@ export function App() {
     }
   };
 
-  const confirmDiscardDrafts = (message: string): boolean => {
-    if (!formDirty && !sourceDirty) return true;
+  const confirmDiscardDrafts = (message: string, leavingView = true): boolean => {
+    if (!formDirty && !sourceDirty && !(leavingView && creationDirty)) return true;
     if (!window.confirm(message)) return false;
     setFormDirty(false);
     setSourceDirty(false);
@@ -278,7 +295,7 @@ export function App() {
 
   const selectRecord = (recordId: string | null) => {
     if (recordId === selectedId) return;
-    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？")) return;
+    if (!confirmDiscardDrafts("尚有未儲存的表單或原文草稿變更，確定捨棄並切換紀錄嗎？", false)) return;
     setSelectedId(recordId);
   };
 
@@ -301,7 +318,7 @@ export function App() {
 
   const openExtraction = (record: JournalRecord) => {
     extractGuardRef.current = { noteUuid: snap.noteUuid, revision: snap.revision };
-    setExtractRecordId(record.id);
+    setExtraction({ record, year: doc.header?.year });
   };
 
   const recordExtraction = (
@@ -330,7 +347,10 @@ export function App() {
     }
     bridgeRef.current?.scheduleSave(applied.text);
     notify(result.edit.description);
-    extractGuardRef.current = { noteUuid: snap.noteUuid, revision: snap.revision + 1 };
+    const saved = store.getSnapshot();
+    extractGuardRef.current = { noteUuid: saved.noteUuid, revision: saved.revision };
+    const updated = saved.parsed.recordsById.get(recordId);
+    if (updated) setExtraction({ record: updated, year: saved.parsed.header?.year });
     return true;
   };
 
@@ -583,7 +603,7 @@ export function App() {
             onJumpHandled={() => setJumpToLine(null)}
             onApplySource={applyFullText}
             onFillMissingId={() => undefined}
-            onDownloadMarkdown={() => downloadMarkdown("note.md", snap.text)}
+            onDownloadMarkdown={bridgeState.supportsDownloads ? () => downloadMarkdown("note.md", snap.text) : undefined}
             blockSearch={blockSearch}
             onBlockSearchChange={setBlockSearch}
             onOpenRecord={() => undefined}
@@ -612,7 +632,7 @@ export function App() {
             onJumpHandled={() => setJumpToLine(null)}
             onApplySource={applyFullText}
             onFillMissingId={() => undefined}
-            onDownloadMarkdown={() => downloadMarkdown(`journal-unknown-${doc.header?.rawVersion ?? "v"}.md`, snap.text)}
+            onDownloadMarkdown={bridgeState.supportsDownloads ? () => downloadMarkdown(`journal-unknown-${doc.header?.rawVersion ?? "v"}.md`, snap.text) : undefined}
             blockSearch={blockSearch}
             onBlockSearchChange={setBlockSearch}
             onOpenRecord={() => undefined}
@@ -649,7 +669,7 @@ export function App() {
             ))}
           </nav>
 
-          <main className="je-main">
+          <main key={snap.noteUuid} className="je-main">
             {tab === "dashboard" && (
               <DashboardView
                 queue={queue}
@@ -710,12 +730,7 @@ export function App() {
                 onJumpToSource={handleJumpToSource}
                 onPreviewBlock={openBlockPreview}
                 onExtractKnowledge={openExtraction}
-                onCreate={(title, reviewDate, tags) => {
-                  const res = buildCreateRecordCommand(doc, { type: "decision", title, reviewDate: reviewDate || undefined, tags });
-                  if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    selectRecord(res.edit.recordId);
-                  }
-                }}
+                creationForm={creationForm("decision")}
                 onSaveEdit={saveRecordEdit}
                 onSubmit={(recordId) => commitRecordAction(buildSubmitDecisionCommand(doc, recordId), recordId)}
                 onCompleteReview={(recordId, input: { actualResult: string; outcome: DecisionOutcome; predictionResult?: PredictionResult; evidence: string; lessons: string; nextStep: string }) =>
@@ -744,18 +759,7 @@ export function App() {
                 onJumpToSource={handleJumpToSource}
                 onPreviewBlock={openBlockPreview}
                 onExtractKnowledge={openExtraction}
-                onCreate={(title, startDate, reviewDate, tags) => {
-                  const res = buildCreateRecordCommand(doc, {
-                    type: "experiment",
-                    title,
-                    startDate: startDate || undefined,
-                    reviewDate: reviewDate || undefined,
-                    tags,
-                  });
-                  if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    selectRecord(res.edit.recordId);
-                  }
-                }}
+                creationForm={creationForm("experiment")}
                 onSaveEdit={saveRecordEdit}
                 onStart={(recordId) => commitRecordAction(buildStartExperimentCommand(doc, recordId), recordId)}
                 onPause={(recordId, reason) => commitRecordAction(buildPauseExperimentCommand(doc, recordId, { reason }), recordId)}
@@ -791,19 +795,7 @@ export function App() {
                 onJumpToSource={handleJumpToSource}
                 onPreviewBlock={openBlockPreview}
                 onExtractKnowledge={openExtraction}
-                onCreate={(title, reviewDate, interval, freeBody, tags) => {
-                  const res = buildCreateRecordCommand(doc, {
-                    type: "review",
-                    title,
-                    reviewDate: reviewDate || undefined,
-                    interval: interval || undefined,
-                    freeBody,
-                    tags,
-                  });
-                  if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    selectRecord(res.edit.recordId);
-                  }
-                }}
+                creationForm={creationForm("review")}
                 onSaveEdit={saveRecordEdit}
                 onComplete={(recordId, note) => commitRecordAction(buildCompleteReviewCommand(doc, recordId, { note, today }), recordId)}
                 onSkip={(recordId, reason) => commitRecordAction(buildSkipReviewCommand(doc, recordId, { reason, today }), recordId)}
@@ -827,12 +819,7 @@ export function App() {
                 onOpenRecord={(r) => openRecord(r, false)}
                 onPreviewBlock={openBlockPreview}
                 onExtractKnowledge={openExtraction}
-                onCreate={(type, title, refs, tags) => {
-                  const res = buildCreateRecordCommand(doc, { type, title, refs, tags });
-                  if (commitCommand(res) && res.ok && res.edit.recordId) {
-                    selectRecord(res.edit.recordId);
-                  }
-                }}
+                creationForm={creationForm("mistake", "insight")}
                 onSaveEdit={saveRecordEdit}
                 onArchive={archiveRecord}
                 onRestore={restoreRecord}
@@ -854,7 +841,7 @@ export function App() {
                 onFillMissingId={(parseKey) => {
                   commitCommand(buildFillMissingIdCommand(doc, parseKey));
                 }}
-                onDownloadMarkdown={() => downloadMarkdown(`journal-${doc.header?.year ?? "note"}.md`, snap.text)}
+                onDownloadMarkdown={bridgeState.supportsDownloads ? () => downloadMarkdown(`journal-${doc.header?.year ?? "note"}.md`, snap.text) : undefined}
                 blockSearch={blockSearch}
                 onBlockSearchChange={setBlockSearch}
                 onOpenRecord={(record) => openRecord(record, false)}
@@ -872,6 +859,7 @@ export function App() {
         <ExportModal
           doc={doc}
           rawText={snap.text}
+          supportsDownloads={bridgeState.supportsDownloads}
           onClose={() => setExportOpen(false)}
           onNotify={(m) => notify(m)}
         />
@@ -879,24 +867,25 @@ export function App() {
 
       {previewBlock && (
         <BlockPreviewModal
+          year={doc.header?.year}
           record={previewBlock}
           onClose={() => setPreviewBlock(null)}
           onNotify={(m) => notify(m)}
         />
       )}
 
-      {extractRecordId && doc.recordsById.get(extractRecordId) && (
+      {extraction && (
         <ExtractKnowledgeModal
-          record={doc.recordsById.get(extractRecordId)!}
-          year={doc.header?.year}
+          record={extraction.record}
+          year={extraction.year}
           today={today}
-          readOnly={structuredDisabled}
+          readOnly={structuredDisabled || extractGuardRef.current?.revision !== snap.revision}
           onClose={() => {
-            setExtractRecordId(null);
+            setExtraction(null);
             extractGuardRef.current = null;
           }}
           onNotify={(m, kind) => notify(m, kind)}
-          onRecord={(input) => recordExtraction(extractRecordId, input)}
+          onRecord={(input) => recordExtraction(extraction.record.id, input)}
         />
       )}
 

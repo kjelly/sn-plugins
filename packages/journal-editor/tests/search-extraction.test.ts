@@ -1,5 +1,7 @@
+import { DEFAULT_FILTERS, matchesFilters } from "../src/ui/filterHelpers.tsx";
+import { previewCarryOverPaste } from "../src/carryover/carryOver.ts";
 import { expect, test } from "bun:test";
-import { applyMinimalEdit, buildExtractKnowledgeCommand, buildUpdateRecordCommand } from "../src/commands/documentCommands.ts";
+import { applyMinimalEdit, buildCreateRecordCommand, buildArchiveRecordCommand, buildExtractKnowledgeCommand, buildUpdateRecordCommand } from "../src/commands/documentCommands.ts";
 import { JournalDocumentStore } from "../src/document/JournalDocumentStore.ts";
 import {
   buildExtractionMarkdown,
@@ -269,4 +271,37 @@ test("a captured source draft becomes stale after a note switch or remote update
   const second = store.getSnapshot();
   const switched = store.applyCommand({ noteUuid: first.noteUuid, revision: second.revision }, command.edit);
   expect(switched.ok).toBe(false);
+});
+
+test("a block tracks explicit changes, intersects tags and hides archived matches by default", () => {
+  const doc = parseJournalDocument(SEARCH_SAMPLE);
+  expect(doc.recordsById.get("d-01")?.createdDate).toBeUndefined();
+  const create = buildCreateRecordCommand(doc, {
+    id: "r-test", type: "review", title: "new review", tags: ["a", "b"],
+    freeBody: "evidence line\n@updated(2000-01-01)",
+  }, new Date(2030, 3, 10));
+  if (!create.ok) throw new Error(create.error);
+  const created = parseJournalDocument(applyMinimalEdit(SEARCH_SAMPLE, create.edit));
+  const record = created.recordsById.get("r-test")!;
+  expect(record.createdDate).toBe("2030-04-10");
+  expect(searchBlocks(created, { id: "r-test", text: "2030-04-10" })).toHaveLength(1);
+  expect(matchesFilters(record, { ...DEFAULT_FILTERS, tags: ["b", "a"] })).toBe(true);
+  expect(matchesFilters(record, { ...DEFAULT_FILTERS, tags: ["b", "c"] })).toBe(false);
+  const archive = buildArchiveRecordCommand(created, "r-test", { today: "2030-04-11" });
+  if (!archive.ok) throw new Error(archive.error);
+  const archived = parseJournalDocument(applyMinimalEdit(created.rawText, archive.edit));
+  const query = { id: "r-test", text: "evidence" };
+  expect(searchBlocks(archived, query)).toHaveLength(0);
+  const [match] = searchBlocks(archived, { ...query, includeArchived: true });
+  expect(match.record.updatedDate).toBe("2030-04-11");
+  expect(match.record.createdDate).toBe("2030-04-10");
+  expect(match.record.rawText).toContain("@updated(2000-01-01)");
+  expect(archived.rawText.split("\n")[match.line - 1]).toBe("evidence line");
+});
+
+test("carry-over warns about absent references even if the target contains the same ID", () => {
+  const paste = "## Principle\n\n@type(insight) @id(i-1) @status(active) @ref(d-01)";
+  const preview = previewCarryOverPaste(parseJournalDocument(SEARCH_SAMPLE), paste);
+  expect(preview.items[0].reason).toContain("人工核對");
+  expect(preview.items[0].reason).toContain("d-01");
 });

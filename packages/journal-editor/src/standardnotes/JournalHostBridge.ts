@@ -10,6 +10,7 @@ export type HostNote = {
 };
 
 export type BridgeKit = {
+  readonly supportsDownloads?: boolean;
   saveItemWithPresave: (note: HostNote, presave?: () => void) => void;
   dispose?: () => void;
 };
@@ -34,6 +35,7 @@ const browserScheduler: BridgeScheduler = {
 export type SaveStatus = "idle" | "pending" | "sent" | "error";
 
 export interface HostBridgeState {
+  supportsDownloads: boolean;
   saveStatus: SaveStatus;
   lastError?: string;
   saveCount: number;
@@ -78,6 +80,7 @@ export class JournalHostBridge {
       lastError: this.lastError,
       saveCount: this.saveCount,
       hostConfirmed: false,
+      supportsDownloads: this.kit?.supportsDownloads === true,
     };
   }
 

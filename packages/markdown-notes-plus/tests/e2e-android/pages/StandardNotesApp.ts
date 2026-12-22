@@ -77,7 +77,7 @@ export class StandardNotesApp {
     await settingsOption.click();
   }
 
-  async installCustomPlugin(manifestUrl: string): Promise<void> {
+  async installCustomPlugin(manifestUrl: string, editorName: string): Promise<void> {
     // openSettings() has already moved the app into Preferences. That route
     // intentionally has no Notes navigation-menu button, so only require the
     // Standard Notes WebView/root to be ready here.
@@ -180,27 +180,30 @@ export class StandardNotesApp {
     // dialog closes, then require the managed plugin entry to be visible.
     const emptyPluginState = await $('//*[@text="No plugins installed."]');
     const installedPlugin = await $(
-      '//*[contains(@text, "Markdown Notes+") or contains(@content-desc, "Markdown Notes+")]',
+      `//*[contains(@text, "${editorName}") or contains(@content-desc, "${editorName}")]`,
     );
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const pluginVisible = await installedPlugin.isExisting() && await installedPlugin.isDisplayed();
       const emptyStateVisible = await emptyPluginState.isExisting() && await emptyPluginState.isDisplayed();
       if (pluginVisible && !emptyStateVisible) {
-        assertPluginInstallationVerified("Markdown Notes+", true);
+        assertPluginInstallationVerified(editorName, true);
         return;
       }
       await browser.pause(500);
     }
 
-    assertPluginInstallationVerified("Markdown Notes+", false);
+    assertPluginInstallationVerified(editorName, false);
   }
 
-  async createNewNote(): Promise<void> {
+  async createNewNote(title: string): Promise<void> {
     // Preferences is rendered as an overlay route in Standard Notes 3.202.1.
     // Its underlying Notes list remains present in the WebView hierarchy, so
     // explicitly dismiss the overlay before locating the new-note action.
     await browser.executeScript("mobile: pressKey", [{ keycode: 4 }]);
     await browser.pause(1000);
+    // Closing Preferences can reveal the navigation drawer on narrow screens.
+    const notes = await $('//*[@text="Notes"]');
+    if (await notes.isExisting() && await notes.isDisplayed()) await notes.click();
     let backButton: AndroidElement | undefined = await findFirstExistingElement($, BACK_SELECTORS);
     for (let attempt = 0; attempt < 4 && backButton; attempt += 1) {
       await backButton.click();
@@ -215,10 +218,14 @@ export class StandardNotesApp {
     }
     await addNoteButton.waitForDisplayed({ timeout: 10000 });
     await addNoteButton.click();
+    const titleInput = await $('//*[@resource-id="note-title-editor"]');
+    await titleInput.waitForDisplayed({ timeout: 15000 });
+    await titleInput.setValue(title);
+    await browser.executeScript("mobile: hideKeyboard", [{}]);
   }
 
   async selectEditor(editorName: string): Promise<void> {
-    await this.ensureStandardNotesUiReady();
+    await waitForStandardNotesUiReady(browser, $, []);
     // On mobile 3.202.1 the note editor has focus immediately after creating
     // a note. NoteView hides the header's ChangeEditorButton while focused, so
     // the only stable entry point is Note options -> Change note type.
@@ -323,7 +330,7 @@ export class StandardNotesApp {
   }
 
   async returnToNotesList(): Promise<void> {
-    await this.ensureStandardNotesUiReady();
+    await waitForStandardNotesUiReady(browser, $, []);
     const backButton = await findFirstExistingElement($, BACK_SELECTORS);
     if (backButton) {
       await backButton.click();

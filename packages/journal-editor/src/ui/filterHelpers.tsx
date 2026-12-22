@@ -2,7 +2,7 @@ import type { JournalRecord, RecordType } from "../model/types.ts";
 
 export interface FilterState {
   query: string;
-  tag: string;
+  tags: string[];
   status: string;
   dateFrom: string;
   dateTo: string;
@@ -13,7 +13,7 @@ export interface FilterState {
 
 export const DEFAULT_FILTERS: FilterState = {
   query: "",
-  tag: "",
+  tags: [],
   status: "",
   dateFrom: "",
   dateTo: "",
@@ -25,7 +25,7 @@ export const DEFAULT_FILTERS: FilterState = {
 export function hasActiveFilters(filters: FilterState): boolean {
   return Boolean(
     filters.query.trim()
-    || filters.tag
+    || filters.tags.length
     || filters.status
     || filters.dateFrom
     || filters.dateTo
@@ -37,7 +37,7 @@ export function hasActiveFilters(filters: FilterState): boolean {
 
 export function matchesFilters(record: JournalRecord, filters: FilterState): boolean {
   if (!filters.includeArchived && record.archivedDate) return false;
-  if (filters.tag && !record.tags.includes(filters.tag)) return false;
+  if (!filters.tags.every(tag => record.tags.includes(tag))) return false;
   if (filters.status && record.status !== filters.status) return false;
 
   const refDate = record.snoozeDate ?? record.reviewDate ?? record.startDate;
@@ -138,14 +138,18 @@ export function FilterBar({
       <select
         className="je-select"
         aria-label="標籤篩選"
-        value={filters.tag}
-        onChange={(e) => onChange({ ...filters, tag: e.target.value })}
+        value=""
+        onChange={(e) => onChange({ ...filters, tags: e.target.value ? [...filters.tags, e.target.value] : [] })}
       >
-        <option value="">全部標籤</option>
-        {allTags.map((tag) => (
+        <option value="">{filters.tags.length ? "再加標籤（須全部符合）" : "全部標籤"}</option>
+        {allTags.filter(tag => !filters.tags.includes(tag)).map((tag) => (
           <option key={tag} value={tag}>#{tag}</option>
         ))}
       </select>
+      {filters.tags.map(tag => (
+        <button key={tag} type="button" className="je-btn" aria-label={`移除標籤篩選 ${tag}`}
+          onClick={() => onChange({ ...filters, tags: filters.tags.filter(t => t !== tag) })}>#{tag} ×</button>
+      ))}
       <select
         className="je-select"
         aria-label="狀態篩選"

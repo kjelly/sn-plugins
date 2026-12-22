@@ -30,7 +30,7 @@ https://kjelly.github.io/sn-plugins/entries/journal-editor.json
 
 - 空白筆記開啟時會顯示年份選擇與「建立日誌」，須明確確認才寫入。
 - 一般 Markdown 筆記保留於原文編輯，不會自動轉換；可預覽後確認插入標頭。
-- 未知版本（如 `@journal(2)`）僅提供原文閱讀、編輯與 `.md` 下載，停用結構化寫入。
+- 未知版本（如 `@journal(2)`）僅提供原文閱讀、編輯與複製，停用結構化寫入。
 
 ### 紀錄區塊（頂層 H2）
 
@@ -47,6 +47,7 @@ https://kjelly.github.io/sn-plugins/entries/journal-editor.json
 | `@outcome(value)` | `success` / `partial` / `failure` / `unknown` | 決策 |
 | `@predictionResult(value)` | `true` / `false` / `unresolved` | 決策 |
 | `@conclusion(value)` | `supported` / `refuted` / `inconclusive` | 實驗 |
+| `@created(YYYY-MM-DD)`、`@updated(YYYY-MM-DD)` | 建立與最後修改日期，缺值顯示未知 | 新增時寫入，舊資料不回填 |
 | `@tag(code)` | 標籤（可重複） | 全部 |
 | `@ref(id)` | 同篇引用連結（可重複） | 全部（主要用於 P1） |
 | `@archived(YYYY-MM-DD)` | 封存日期 | 全部 |
@@ -142,6 +143,13 @@ https://kjelly.github.io/sn-plugins/entries/journal-editor.json
 3. 依據診斷清單顯示的行號直接修改純文字（缺漏 ID 可使用一鍵補齊）。
 4. 點選「套用原文變更」，解析器會自動重新檢查並恢復結構化操作。
 
+## 新增、搜尋與提煉
+
+- 新增表單和既有紀錄的修改各自保留。切換分頁前可取消或捨棄新增草稿。宿主直接切換筆記時，未提交的新增內容會清除，請先完成建立。主欄位有變動時，先儲存再提交或變更狀態。
+- 逐次選取標籤可取交集。原文分頁的區塊搜尋可依 ID 精確查找，也可組合正文與類型條件。封存紀錄預設隱藏。預覽提供完整 H2 原文及可單獨複製的來源。
+- 在詳情選「提煉知識」，填寫主張、適用條件、限制和證據摘要。複製預覽後自行另存新筆記。勾選已另存並輸入知識代碼後，才可在來源追加 `@action(extract)`。相同來源與代碼只記錄一次，不會同步兩篇筆記。
+- 匯出是明文。剪貼簿受限時請選取預覽文字。已驗證的 Chromium Web 環境另有下載按鈕。修改日期只描述編輯器記錄的操作，無法追蹤外部手改。
+
 ## 跨年移轉
 
 1. 在舊年度日誌點擊「跨年移轉」→「複製全部未結案」。
@@ -162,6 +170,13 @@ mise run test:unit
 mise run test:integration
 mise exec -- bun run packages/journal-editor/scripts/benchmark-journal.mjs
 mise run build
+```
+
+使用 [Standard Notes 宿主測試環境](../markdown-notes-plus/README.md#selecting-the-editor-for-host-tests) 與虛構資料測試本機版本。
+
+```bash
+E2E_EDITOR=journal-editor E2E_STANDARDNOTES_WEB_URL=http://127.0.0.1:3001 mise run test:e2e:standardnotes-web
+E2E_EDITOR=journal-editor mise run test:e2e:android-app
 ```
 
 ## 限制與非目標

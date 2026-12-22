@@ -19,7 +19,7 @@
     "test:integration": "mise exec -- bun test --timeout 30000 ./tests/integration.test.ts && mise exec -- bun tests/run-source-history-boundary.mjs && mise exec -- bun tests/run-milkdown-boundary.mjs",
     "test:e2e": "npm run build && E2E_PROD=1 mise exec -- playwright test --project=chromium",
     "test:e2e:writing": "npm run build && E2E_PROD=1 mise exec -- playwright test tests/e2e/specs/4_writing_tools_and_fallback.spec.ts tests/e2e/specs/16_writing_mode_stability.spec.ts --project=chromium",
-    "test:e2e:standardnotes-web": "npm run build && E2E_PROD=1 E2E_PORT=5173 mise exec -- playwright test tests/e2e/specs/14_standardnotes_web.spec.ts --project=chromium",
+    "test:e2e:standardnotes-web": "bash scripts/build-host-editor.sh && E2E_PROD=1 E2E_PORT=5173 mise exec -- playwright test tests/e2e/specs/14_standardnotes_web.spec.ts --project=chromium",
     "test:mobile-protocol": "npm run build && E2E_PROD=1 E2E_MOBILE_PROTOCOL=1 E2E_PORT=4174 mise exec -- playwright test tests/e2e/specs/12_mobile_protocol_harness.spec.ts --project=chromium",
     "test:e2e:android-app": "mise exec -- bash scripts/run-headless-e2e.sh",
     "test:artifacts": "mise exec -- bun test --timeout 30000 ./tests/build-artifact.test.ts",

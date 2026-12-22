@@ -17,7 +17,7 @@ export function ReviewsView({
   onSelect,
   readOnly,
   onDirtyChange,
-  onCreate,
+  creationForm,
   onSaveEdit,
   onComplete,
   onSkip,
@@ -39,7 +39,7 @@ export function ReviewsView({
   onSelect: (id: string | null) => void;
   readOnly: boolean;
   onDirtyChange: (dirty: boolean) => void;
-  onCreate: (title: string, reviewDate: string, interval: string, body: string, tags: string[]) => void;
+  creationForm: React.ReactNode;
   onSaveEdit: (recordId: string, patch: { title: string; reviewDate: string; interval: string; tags: string[]; freeBody: string }) => string | null;
   onComplete: (recordId: string, note: string) => string | null;
   onSkip: (recordId: string, reason: string) => string | null;
@@ -57,12 +57,6 @@ export function ReviewsView({
   const filtered = reviews.filter((r) => matchesFilters(r, filters));
   const selected = selectedId ? reviews.find((r) => r.id === selectedId) : undefined;
 
-  const [creating, setCreating] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newDate, setNewDate] = useState("");
-  const [newInterval, setNewInterval] = useState("");
-  const [newBody, setNewBody] = useState("");
-  const [newTags, setNewTags] = useState("");
 
   const [title, setTitle] = useState("");
   const [reviewDate, setReviewDate] = useState("");
@@ -101,41 +95,9 @@ export function ReviewsView({
           {showBack && <button type="button" className="je-btn je-btn-ghost" onClick={onBack}>← 返回</button>}
           <h2 className="je-subtitle">一般回顧（{filtered.length}/{reviews.length}）</h2>
         </div>
-        <button type="button" className="je-btn je-btn-primary" disabled={readOnly} onClick={() => setCreating((v) => !v)}>
-          + 新增回顧
-        </button>
       </div>
 
-      {creating && (
-        <div className="je-panel je-form">
-          <div className="je-form-grid">
-            <label>標題<input className="je-input" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="例：每月檢查流程" /></label>
-            <label>回顧日<input type="date" className="je-input" value={newDate} onChange={(e) => setNewDate(e.target.value)} /></label>
-            <label>週期（選填，如 1m / 2w / 7d / 1y）<input className="je-input" value={newInterval} onChange={(e) => setNewInterval(e.target.value)} /></label>
-            <label>標籤<input className="je-input" value={newTags} onChange={(e) => setNewTags(e.target.value)} /></label>
-            <label className="je-span-all">說明<textarea className="je-textarea" value={newBody} onChange={(e) => setNewBody(e.target.value)} /></label>
-          </div>
-          <div className="je-actions">
-            <button
-              type="button"
-              className="je-btn je-btn-primary"
-              disabled={!newTitle.trim() || readOnly}
-              onClick={() => {
-                onCreate(newTitle, newDate, newInterval, newBody, newTags.split(/\s+/).filter(Boolean));
-                setNewTitle("");
-                setNewDate("");
-                setNewInterval("");
-                setNewBody("");
-                setNewTags("");
-                setCreating(false);
-              }}
-            >
-              建立回顧
-            </button>
-            <button type="button" className="je-btn je-btn-ghost" onClick={() => setCreating(false)}>取消</button>
-          </div>
-        </div>
-      )}
+      {creationForm}
 
       <FilterBar filters={filters} onChange={onFiltersChange} allTags={allTags} statuses={["active", "completed", "cancelled"]} />
 

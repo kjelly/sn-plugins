@@ -110,10 +110,8 @@
         startEditor() {
           if (!frame.getAttribute("src")) {
             frame.src = "./index.html";
-            window.__SN_MOCK_HOST__.registrationTimer = setInterval(sendRegistration, 50);
           }
         },
-        registrationTimer: null,
         waitForHandshake() {
           return handshake;
         },
@@ -133,7 +131,6 @@
         if (!msg || !msg.action) return;
         if (msg.action === "stream-context-item") {
           streamMessageId = msg.messageId;
-          clearInterval(window.__SN_MOCK_HOST__.registrationTimer);
           sendContext(false);
           settleHandshake();
           log("<- stream-context-item (replied)");

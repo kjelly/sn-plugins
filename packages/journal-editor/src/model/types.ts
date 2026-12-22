@@ -131,6 +131,8 @@ export interface JournalRecord {
   interval?: string;
   anchorDate?: string;
   archivedDate?: string;
+  createdDate?: string;
+  updatedDate?: string;
   outcome?: DecisionOutcome;
   predictionResult?: PredictionResult;
   conclusion?: ExperimentConclusion;
@@ -286,6 +288,8 @@ export const SINGLE_VALUE_KEYS = new Set([
   "interval",
   "anchor",
   "archived",
+  "created",
+  "updated",
   "outcome",
   "predictionResult",
   "conclusion",
