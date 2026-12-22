@@ -284,7 +284,9 @@ export function change(plan: Plan, t: Task, action: Change) {
       put(f, "state", t.skipped ? undefined : "skipped");
       break;
     case "edit":
-      title = checkTitle(action.title);
+      // Existing parsed titles may start with Markdown block syntax; only
+      // validate a title the user actually changed.
+      title = action.title === t.title ? title : checkTitle(action.title);
       if (once) {
         f.date = action.date;
         f.slot = action.slot;

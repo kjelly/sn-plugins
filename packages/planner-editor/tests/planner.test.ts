@@ -193,6 +193,64 @@ test("same-day moved instances retain distinct keys and a move can be undone ind
   ).toBe(sample);
 });
 
+test("date edits preserve parsed titles that start with Markdown block syntax", () => {
+  const text = sample
+    .replace("建立大綱", "#123 Fix login")
+    .replace("校對草稿", "#工作 校對");
+  const plan = parse(text);
+  expect(plan.errors).toEqual([]);
+  const tasks = week(plan, start).flatMap((day) => day.tasks);
+  const once = tasks.find((t) => t.base.kind === "once")!;
+  const rule = tasks.find((t) => t.base.kind === "rule")!;
+  expect(once.title).toBe("#123 Fix login");
+  expect(rule.title).toBe("#工作 校對");
+
+  const movedOnce = parse(
+    change(plan, once, {
+      type: "edit",
+      title: once.title,
+      date: "2030-01-09",
+      slot: once.slot,
+      est: once.est?.toString() ?? "",
+      actual: "",
+    }),
+  );
+  expect(movedOnce.errors).toEqual([]);
+  expect(
+    week(movedOnce, "2030-01-09")
+      .flatMap((day) => day.tasks)
+      .find((t) => t.base.kind === "once"),
+  ).toMatchObject({ title: "#123 Fix login", date: "2030-01-09" });
+
+  const movedRule = parse(
+    change(plan, rule, {
+      type: "edit",
+      title: rule.title,
+      date: "2030-01-08",
+      slot: rule.slot,
+      est: "",
+      actual: "",
+    }),
+  );
+  expect(movedRule.errors).toEqual([]);
+  expect(
+    week(movedRule, "2030-01-08")
+      .flatMap((day) => day.tasks)
+      .find((t) => t.base.kind === "rule" && t.on === rule.on),
+  ).toMatchObject({ title: "#工作 校對", date: "2030-01-08" });
+
+  expect(() =>
+    change(plan, once, {
+      type: "edit",
+      title: "#新名稱",
+      date: "2030-01-09",
+      slot: once.slot,
+      est: "",
+      actual: "",
+    }),
+  ).toThrow("名稱開頭請避免 Markdown 區塊語法");
+});
+
 test("indented section entries stay siblings across add, toggle and delete", () => {
   const text = [
     "> sn-yearly-planner:v1 year=2030 timezone=Etc/UTC week-start=MO",
