@@ -253,6 +253,15 @@ dialog [role="alert"] {
   width: min(680px, 96vw);
   overflow-wrap: anywhere;
 }
+.panel-body {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.panel-body[hidden] {
+  display: none;
+}
 .panel .close {
   margin-left: auto;
 }

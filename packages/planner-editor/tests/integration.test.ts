@@ -213,14 +213,20 @@ test("panel and review drafts follow the note without writing it", () => {
     snapshot: false,
   };
   const goal = { id: "g1", values: { current: "3" }, base: { current: "0" } };
-  const rule = { id: "r1", values: { est: "45" }, base: { est: "30" } };
+  const rule = {
+    id: "r1",
+    cut: "2030-01-09",
+    values: { est: "45" },
+    base: { est: "30" },
+  };
   b.editForms(b.revision, {
     panel: { tool: "週回顧", date: "2030-01-07" },
     goals: { g1: goal },
     weeks: { "2030-01-07": week, "2030-01-14": nextWeek },
     rules: { r1: rule },
   });
-  const remote = sample.replace("回顧:待填寫", "回顧:待補");
+  const remote = sample.replace("回顧：待填寫", "回顧：待補");
+  expect(remote).not.toBe(sample);
   receive(remote);
   expect(b.current!.forms.weeks).toEqual({
     "2030-01-07": week,

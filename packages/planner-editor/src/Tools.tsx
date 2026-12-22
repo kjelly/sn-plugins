@@ -34,7 +34,7 @@ type Batch = {
   preview: (result: Preview, done?: () => void) => void;
 };
 
-export type RuleDraft = Draft & { id: string };
+export type RuleDraft = Draft & { id: string; cut: string };
 export type RuleDrafts = Record<string, RuleDraft>;
 const ruleNames: Record<string, string> = {
   title: "規則名稱",
@@ -106,19 +106,18 @@ function RuleEditor({
 }) {
   const f = rule.f;
   const dates = occurrences(plan, f);
-  const [chosen, setChosen] = useState(
-    () => dates.find((d) => d >= date) ?? dates[dates.length - 1],
-  );
-  // A remote change can drop the chosen occurrence; previews then use the
-  // first date the rule still has instead of a date it no longer covers.
-  const cut = dates.includes(chosen)
-    ? chosen
-    : (dates.find((d) => d >= date) ?? dates[dates.length - 1]);
+  const kept: RuleDraft = draft ?? {
+    id: f.id,
+    cut: dates.find((d) => d >= date) ?? dates[dates.length - 1] ?? "",
+    values: {},
+    base: {},
+  };
+  // A removed occurrence must not silently move a split or stop to another day.
+  const cut = dates.includes(kept.cut) ? kept.cut : "";
   const history = [...plan.exceptions.values()]
     .filter((e) => e.f.rule === f.id)
     .sort((a, b) => a.f.on.localeCompare(b.f.on));
   const current: Fields = { ...f, title: rule.title };
-  const kept: RuleDraft = draft ?? { id: f.id, values: {}, base: {} };
   const { values: fields, conflicts } = merged(current, kept);
   const edit = (name: string, value: string) =>
     update(typed(kept, current, name, value));
@@ -127,10 +126,12 @@ function RuleEditor({
     freq === "WEEKLY"
       ? fields.byday ||
         // Unchecking every day must not bring the default day back.
-        ("byday" in kept.values ? "" : weekdays[weekday(cut)])
+        ("byday" in kept.values || !cut ? "" : weekdays[weekday(cut)])
       : "";
   const bymonthday =
-    freq === "MONTHLY" ? fields.bymonthday || String(+cut.slice(8)) : "";
+    freq === "MONTHLY"
+      ? fields.bymonthday || (cut ? String(+cut.slice(8)) : "")
+      : "";
   return (
     <>
       <p>
@@ -194,7 +195,16 @@ function RuleEditor({
         >
           <label>
             從原定日開始
-            <select value={cut} onChange={(e) => setChosen(e.target.value)}>
+            <select
+              required
+              value={cut}
+              onChange={(e) => update({ ...kept, cut: e.target.value })}
+            >
+              {!cut && (
+                <option value="" disabled>
+                  原定日已變更，請重新選擇
+                </option>
+              )}
               {dates.map((d) => (
                 <option key={d}>{d}</option>
               ))}
@@ -315,10 +325,17 @@ function RuleEditor({
             adopt={(name) => update(drop(kept, name))}
           />
           <div className="bar">
-            <button className="primary">預覽本次及未來</button>
+            <button className="primary" disabled={!cut}>
+              預覽本次及未來
+            </button>
             <button
               type="button"
-              onClick={() => run(() => preview(splitRule(plan, rule, cut)))}
+              disabled={!cut}
+              onClick={() =>
+                run(() =>
+                  preview(splitRule(plan, rule, cut), () => update(undefined)),
+                )
+              }
             >
               預覽停止規則
             </button>
@@ -477,18 +494,17 @@ export function Panel({
 }) {
   const { bridge, rev } = props;
   const { plan, locked, forms } = bridge.current!;
-  const [result, preview] = useState<Preview>();
+  const [pending, preview] = useState<{
+    rev: number;
+    result: Preview;
+    done?: () => void;
+  }>();
+  const result = pending?.rev === rev ? pending.result : undefined;
   const [message, error] = useState("");
-  const apply = useRef<() => void>(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
-  // A newer plan makes a prepared batch stale: keep the typed form, drop it.
-  useEffect(() => {
-    apply.current = undefined;
-    preview(undefined);
-  }, [rev]);
   function run(fn: () => void) {
     error("");
     try {
@@ -497,6 +513,8 @@ export function Panel({
       error(e instanceof Error ? e.message : "無法套用");
     }
   }
+  // Input handlers use the rendered revision. Only cleanup after a successful
+  // commit (update with no draft) needs the revision advanced by commit().
   const save = (produce: () => string, done?: () => void) =>
     run(() => {
       bridge.commit(rev, produce());
@@ -507,8 +525,7 @@ export function Panel({
     plan,
     date,
     preview: (result: Preview, done?: () => void) => {
-      apply.current = done;
-      preview(result);
+      preview({ rev, result, done });
     },
   };
   return (
@@ -520,7 +537,11 @@ export function Panel({
         </button>
       </div>
       {message && <p role="alert">{message}</p>}
-      <div hidden={!!result}>
+      <fieldset
+        className="panel-body"
+        disabled={locked && tool !== "年度概覽"}
+        hidden={!!result}
+      >
         {tool === "年度概覽" && (
           <Annual
             plan={plan}
@@ -538,7 +559,7 @@ export function Panel({
             save={save}
             drafts={forms.goals}
             update={(id, goal) =>
-              bridge.editForms(bridge.revision, {
+              bridge.editForms(goal ? rev : bridge.revision, {
                 goals: withDraft(bridge.current!.forms.goals, id, goal),
               })
             }
@@ -552,7 +573,7 @@ export function Panel({
             save={save}
             drafts={forms.weeks}
             update={(start, week) =>
-              bridge.editForms(bridge.revision, {
+              bridge.editForms(week ? rev : bridge.revision, {
                 weeks: withDraft(bridge.current!.forms.weeks, start, week),
               })
             }
@@ -565,13 +586,13 @@ export function Panel({
             run={run}
             drafts={forms.rules}
             update={(id, rule) =>
-              bridge.editForms(bridge.revision, {
+              bridge.editForms(rule ? rev : bridge.revision, {
                 rules: withDraft(bridge.current!.forms.rules, id, rule),
               })
             }
           />
         )}
-      </div>
+      </fieldset>
       {result && (
         <>
           <h3>{result.summary}</h3>
@@ -584,18 +605,11 @@ export function Panel({
             <summary>核對套用後原文</summary>
             <textarea readOnly value={result.text} />
           </details>
-          <button
-            onClick={() => {
-              apply.current = undefined;
-              preview(undefined);
-            }}
-          >
-            返回修改
-          </button>
+          <button onClick={() => preview(undefined)}>返回修改</button>
           <button
             className="primary"
             disabled={locked}
-            onClick={() => save(() => result.text, apply.current)}
+            onClick={() => save(() => result.text, pending?.done)}
           >
             確認套用
           </button>

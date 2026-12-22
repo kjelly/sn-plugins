@@ -308,3 +308,31 @@ test("rule splits accept an unchanged parsed title", () => {
     ).toBe(true);
   }
 });
+
+test("first goal detail stays under its parent through edits and carry", () => {
+  for (const prefix of ["-   ", "  *    ", " +\t", "- "]) {
+    const raw = sample
+      .replace("- 發布操作手冊", prefix + "發布操作手冊")
+      .replace("  - 方法：每月完成一章\n  - 資源：每週可用兩小時\n", "")
+      .replaceAll("\n", "\r\n");
+    const save = (text: string, method: string) =>
+      saveRecord(
+        checked(text),
+        "goal",
+        "發布操作手冊",
+        { id: "g1" },
+        { 方法: method },
+      );
+    const text = save(raw, "初稿");
+    const saved = checked(text);
+    const goal = saved.goals.get("g1")!;
+    expect(saved.records.get(goal)!.details.get("方法")?.value).toBe("初稿");
+    expect(save(text, "初稿")).toBe(text);
+    expect(save(text, "校訂")).toBe(text.replace("初稿", "校訂"));
+    expect(text.replace(/\r\n[ \t]+- 方法：初稿/, "")).toBe(raw);
+    const copy = carry(saved, [...saved.rules.keys()]);
+    const next = checked(copy.text);
+    const copied = next.goals.get(copy.mapping.get("g1")!)!;
+    expect(next.records.get(copied)!.details.get("方法")?.value).toBe("初稿");
+  }
+});

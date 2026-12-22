@@ -115,7 +115,8 @@ test("keeps an unsaved weekly review draft across remote edits, locks and note s
   const { button, dialog, host } = await open(page);
   await button("週回顧").click();
   await dialog.getByLabel("實際成果").fill("完成兩章");
-  const remote = sample.replace("回顧:待填寫", "回顧:待補");
+  const remote = sample.replace("回顧：待填寫", "回顧：待補");
+  expect(remote).not.toBe(sample);
   await page.evaluate(
     (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
     remote,
@@ -315,4 +316,101 @@ test("keeps drafts for every goal and week while switching between them", async 
   await button("週回顧").click();
   await expect(dialog.getByLabel("實際成果")).toHaveValue("第二週");
   expect(await saves()).toBe(0);
+});
+
+test("first detail on a padded goal survives reopening and carry", async ({
+  page,
+}) => {
+  const { button, host, dialog } = await open(page);
+  const raw = sample
+    .replace("- 發布操作手冊", "-   發布操作手冊")
+    .replace("  - 方法：每月完成一章\n  - 資源：每週可用兩小時\n", "");
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    raw,
+  );
+  await button("目標管理").click();
+  const select = dialog.getByLabel("選擇目標");
+  const method = dialog.getByLabel("方法", { exact: true });
+  await select.selectOption("g1");
+  await expect(method).toHaveValue("");
+  await method.fill("先畫草圖");
+  await button("儲存目標").click();
+  const expected = raw.replace(
+    "\n\n## 週計畫",
+    "\n    - 方法：先畫草圖\n\n## 週計畫",
+  );
+  await expect(host).toHaveValue(expected);
+  await button("目標管理").click();
+  await select.selectOption("g1");
+  await expect(method).toHaveValue("先畫草圖");
+  await button("儲存目標").click();
+  await button("跨年草稿").click();
+  await dialog.getByLabel(/規則 · 校對/).check();
+  await button("產生跨年草稿").click();
+  await expect(dialog.getByLabel("下一年度 Markdown")).toHaveValue(
+    /\n {4}- 方法：先畫草圖/,
+  );
+  await expect(host).toHaveValue(expected);
+});
+
+test("locking an open panel freezes inputs but keeps drafts and close available", async ({
+  page,
+}) => {
+  const { button, dialog, host } = await open(page);
+  for (const [panel, label, value] of [
+    ["週回顧", "實際成果", "第一章"],
+    ["目標管理", "方法", "草稿"],
+    ["規則管理", "預估分鐘", "45"],
+  ]) {
+    await button(panel).click();
+    const input = dialog.getByLabel(label, { exact: true });
+    await input.fill(value);
+    await page.evaluate(() => window.__SN_MOCK_HOST__.setLocked(true));
+    await expect(input).toBeDisabled();
+    await expect(
+      dialog.locator("input:enabled, select:enabled, textarea:enabled"),
+    ).toHaveCount(0);
+    await expect(button("關閉")).toBeEnabled();
+    await page.evaluate(() => window.__SN_MOCK_HOST__.setLocked(false));
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue(value);
+    await button("關閉").click();
+  }
+  await expect(host).toHaveValue(sample);
+  expect(
+    await page.evaluate(() => window.__SN_MOCK_HOST__.getSaveCount()),
+  ).toBe(0);
+});
+
+test("rule cut follows its draft across notes and requires reselection if removed", async ({
+  page,
+}) => {
+  const { button, dialog, host } = await open(page);
+  await button("規則管理").click();
+  const cut = dialog.getByLabel("從原定日開始");
+  await cut.selectOption("2030-01-09");
+  await dialog.getByLabel("預估分鐘").fill("45");
+  await page.evaluate(() => window.__SN_MOCK_HOST__.setNote("plain", "other"));
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate((text) => window.__SN_MOCK_HOST__.setNote(text), sample);
+  await expect(dialog.getByLabel("預估分鐘")).toHaveValue("45");
+  await expect(cut).toHaveValue("2030-01-09");
+  await button("預覽本次及未來").click();
+  await expect(dialog.getByRole("heading", { level: 3 })).toContainText(
+    "自 2030-01-09 起變更",
+  );
+  const remote = sample.replace("byday=MO,WE", "byday=MO");
+  await page.evaluate(
+    (text) => window.__SN_MOCK_HOST__.updateCurrentNote(text),
+    remote,
+  );
+  await expect(button("確認套用")).toHaveCount(0);
+  await expect(cut).toHaveValue("");
+  await expect(button("預覽本次及未來")).toBeDisabled();
+  await expect(button("預覽停止規則")).toBeDisabled();
+  await cut.selectOption("2030-01-14");
+  await button("預覽本次及未來").click();
+  await button("確認套用").click();
+  await expect(host).toHaveValue(/from=2030-01-14;goal=g1;est=45/);
 });

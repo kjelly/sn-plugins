@@ -88,9 +88,13 @@ export function recordEdits(
     : siblingIndent(p, kind);
   const eol = nl(p);
   const f = assign(old?.f ?? {}, values);
+  // Replace the parent's bullet with a space, retaining its padding (even
+  // tabs) so the first child starts at the parent's actual content column.
+  const padding = old && /^[-+*]([ \t]+)/.exec(old.raw)?.[1];
   const child =
     kind === "goal"
-      ? (detailIndent(p, info?.details.values().next().value) ?? indent + "  ")
+      ? (detailIndent(p, info?.details.values().next().value) ??
+        indent + " " + (padding ?? " "))
       : indent;
   const name =
     kind === "week" && !title.trim()
@@ -167,7 +171,26 @@ export function saveRecord(
         " 項",
     );
   }
-  return splice(p.text, recordEdits(p, kind, title, values, details, extra));
+  const text = splice(
+    p.text,
+    recordEdits(p, kind, title, values, details, extra),
+  );
+  if (kind === "goal") {
+    // A syntactically valid sibling is still a lost field. Verify ownership
+    // before committing, including fields not changed by this edit.
+    const next = checked(text);
+    const goal = next.goals.get(values.id);
+    const saved = goal && next.records.get(goal);
+    const old = p.goals.get(values.id);
+    const before = old && p.records.get(old);
+    for (const label of goalLabels) {
+      const expected =
+        details[label] ?? before?.details.get(label)?.value ?? "";
+      if (!saved || (saved.details.get(label)?.value ?? "") !== expected)
+        throw Error("目標欄位無法保留，請檢查原文縮排：" + label);
+    }
+  }
+  return text;
 }
 export function load(p: Plan, date: string, days = week(p, date)) {
   const result = stats(days);
